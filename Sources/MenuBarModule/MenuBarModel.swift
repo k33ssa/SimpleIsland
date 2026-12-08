@@ -287,7 +287,9 @@ public final class MenuBarModel: ObservableObject {
         if !fresh.isEmpty { announceFresh(fresh) }
         // Назначенное «в остров»/«спрятать» снова видно в строке (25.11: «часто спрятанные выскакивают» — на macOS 27
         // строка перестраивается сама: перезапуск приложения, освободилось место) — вернуть молча, после паузы.
-        let escaped = inv.items.contains { p.placement($0.key) != .bar && $0.section == .visible && !p.noRestore.contains($0.key) }
+        // Только если реально есть что переносить (27.11: проверка по «видно» без учёта неустойчивых ключей гоняла
+        // возврат каждые 4 с впустую — «к переносу 0»).
+        let escaped = MenuBarPlanner.reconcile(inv, p).moves.contains { $0.direction == .intoHidden }
         if escaped { scheduleRestore() }
         // Пока что-то назначено — изредка смотреть строку: macOS 27 выпускает значки без событий, которые мы слышим.
         if p.needsDivider { scheduleScan(after: 20) }

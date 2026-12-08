@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 /// Сессия Claude Code, запущенная в приложении Claude (не в терминале): открыть именно её ссылкой
 /// `claude://code/continue?session=local_…` (27.11: «кнопка Открыть не работает» — прыжок умел только в терминал,
@@ -7,6 +8,8 @@ import Foundation
 /// `~/Library/Application Support/Claude/claude-code-sessions/<орг>/<пользователь>/local_*.json` вместе с `cliSessionId`
 /// — номером сессии Claude Code, который приходит в хуках. Читаем только служебные поля, не содержимое разговора.
 enum ClaudeDesktopLink {
+    /// Журнал с открытыми значениями (NSLog на macOS 27 показывает «<private>»).
+    static let log = Logger(subsystem: "local.simpleisland", category: "agents")
     static let bundleId = "com.anthropic.claudefordesktop"
 
     static var sessionsRoot: URL {
@@ -46,7 +49,11 @@ enum ClaudeDesktopLink {
             let local = localId(forCLISession: cli)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let local, let u = url(local: local) else { done(false); return }
+                    guard let local, let u = url(local: local) else {
+                        log.notice("open: session \(cli, privacy: .public) not found in app files")
+                        done(false); return
+                    }
+                    log.notice("open: \(cli, privacy: .public) -> \(local, privacy: .public)")
                     NSWorkspace.shared.open(u)
                     done(true)
                 }

@@ -259,6 +259,17 @@ enum CoreSelfTest {
         check(full([app(11, CGRect(x: 0, y: 38, width: 1656, height: 1079))]) == nil, "Chrome почти на весь экран — нет")
         check(full([app(12, CGRect(x: 0, y: 32, width: 1728, height: 1085))]) == 12,
               "Safari/YouTube/QuickTime на весь экран — сразу под вырезом (y = 32), строка меню ещё видна — да")
+        // Живой случай 08.12, macOS 27: строка меню 33 pt, развёрнутое окно Claude в y = 33 — остров пропадал.
+        let bar27 = W(id: 4, pid: 300, owner: "Window Server", name: "Menubar", layer: 24,
+                      frame: CGRect(x: 0, y: 0, width: 1728, height: 33), alpha: 1)
+        check(FullscreenDetector.coveringWindow(screen: main, safeTop: 32,
+                                                windows: [bar27, dock, app(18, CGRect(x: 0, y: 33, width: 1728, height: 1084))],
+                                                ownPID: 999) == nil,
+              "macOS 27: развёрнутое окно под строкой меню 33 pt (y = 33) — не полноэкранное")
+        check(FullscreenDetector.coveringWindow(screen: main, safeTop: 32,
+                                                windows: [bar27, dock, app(19, CGRect(x: 0, y: 32, width: 1728, height: 1085))],
+                                                ownPID: 999) == 19,
+              "macOS 27: окно сразу под вырезом (y = 32) — полноэкранное")
         let noMenu = [dock, shot]
         check(FullscreenDetector.coveringWindow(screen: main, safeTop: 32,
                                                 windows: noMenu + [app(13, CGRect(x: 0, y: 37, width: 1728, height: 1080))],

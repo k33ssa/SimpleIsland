@@ -428,6 +428,7 @@ final class AgentsController: ObservableObject {
     }
 
     func jump(_ s: AgentSession) {
+        ClaudeDesktopLink.log.notice("open pressed: session=\(s.sessionId, privacy: .public) agent=\(s.agent.rawValue, privacy: .public) bundle=\(s.term?.bundleId ?? "-", privacy: .public) tty=\(s.term?.tty ?? "-", privacy: .public) program=\(s.term?.program ?? "-", privacy: .public) hasTerm=\(s.term != nil, privacy: .public)")
         // Сессия из приложения Claude — открыть её саму, а не «поднять приложение» (27.11).
         if s.agent == .claude, s.term?.tty == nil, s.term?.bundleId == ClaudeDesktopLink.bundleId || s.term == nil {
             ClaudeDesktopLink.open(cliSession: s.sessionId) { [weak self] ok in

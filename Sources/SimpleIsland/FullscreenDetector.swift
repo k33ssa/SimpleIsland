@@ -56,10 +56,22 @@ enum FullscreenDetector {
         }
     }
 
+    /// Высота строки меню экрана `screen` (окно Window Server слоя 24 у его верха), 0 — не нашли.
+    static func menuBarHeight(screen: CGRect, windows: [Window]) -> CGFloat {
+        windows.first { w in
+            w.layer == menuLayer && w.owner == "Window Server" && w.frame.height > 0 && w.frame.height < 60
+                && abs(w.frame.minY - screen.minY) < 2 && w.frame.intersects(screen)
+        }?.frame.height ?? 0
+    }
+
     /// Номер полноэкранного окна на экране `screen` (CG) или nil. `safeTop` — высота выреза (0 — нет).
     static func coveringWindow(screen: CGRect, safeTop: CGFloat, windows: [Window], ownPID: pid_t) -> CGWindowID? {
         let menuBar = menuBarVisible(screen: screen, windows: windows)
-        let band = max(safeTop + 3, 22)
+        // Обычное развёрнутое окно встаёт ровно под строкой меню; полноэкранное — выше (под вырезом или с нуля).
+        // Высота строки разная: 37 pt на 16" до macOS 27, 33 pt на macOS 27 (08.12: развёрнутое окно Claude
+        // в y = 33 прятало остров при пороге safeTop + 3 = 35). Поэтому порог — нижний край самой строки меню.
+        let barHeight = menuBarHeight(screen: screen, windows: windows)
+        let band = barHeight > 0 ? barHeight - 0.5 : max(safeTop + 3, 22)
         for w in windows where w.layer == 0 && w.pid != ownPID && w.alpha > 0.05 {
             let r = w.frame
             guard abs(r.minX - screen.minX) < 2, abs(r.width - screen.width) < 2, abs(r.maxY - screen.maxY) < 2 else {
