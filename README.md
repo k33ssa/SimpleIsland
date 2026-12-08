@@ -14,7 +14,7 @@ Written in Swift, built with SwiftPM, no telemetry, no account, no paid tiers. A
 
 | Platform | File | Install |
 |---|---|---|
-| macOS 15+ (Apple Silicon + Intel) | [SimpleIsland-1.0.0.zip](https://github.com/k33ssa/SimpleIsland/releases/download/v1.0.0/SimpleIsland-1.0.0.zip) | `brew install --cask k33ssa/tap/simpleisland` |
+| macOS 15+ (Apple Silicon + Intel) | [SimpleIsland-1.0.1.zip](https://github.com/k33ssa/SimpleIsland/releases/download/v1.0.1/SimpleIsland-1.0.1.zip) | `brew install --cask k33ssa/tap/simpleisland` |
 
 All versions: [Releases](https://github.com/k33ssa/SimpleIsland/releases).
 
@@ -126,7 +126,7 @@ dynamic island mac, macbook notch app, notch utility, notchnook alternative, alc
 
 | Система | Файл | Установка |
 |---|---|---|
-| macOS 15+ (Apple Silicon и Intel) | [SimpleIsland-1.0.0.zip](https://github.com/k33ssa/SimpleIsland/releases/download/v1.0.0/SimpleIsland-1.0.0.zip) | `brew install --cask k33ssa/tap/simpleisland` |
+| macOS 15+ (Apple Silicon и Intel) | [SimpleIsland-1.0.1.zip](https://github.com/k33ssa/SimpleIsland/releases/download/v1.0.1/SimpleIsland-1.0.1.zip) | `brew install --cask k33ssa/tap/simpleisland` |
 
 ### Установка и обновление
 
