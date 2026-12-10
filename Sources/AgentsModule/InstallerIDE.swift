@@ -128,13 +128,19 @@ extension Installer {
     static func antigravityHooks(home: URL) -> URL { home.appendingPathComponent(".gemini/config/hooks.json") }
 
     /// Ответ «ничего не решаю» на случай, если бинаря нет: Antigravity считает упавший хук отказом (fail-closed),
-    /// поэтому команда сама подставляет нейтральный JSON (`|| printf`).
-    static func antigravityNeutral(_ event: String) -> String {
-        event == "PreToolUse" || event == "Stop" ? #"{"decision":"allow"}"# : "{}"
+    /// поэтому команда сама подставляет нейтральный ответ. PreToolUse — пустой stdout (`|| true`): `{"decision":
+    /// "allow"}` там обходит встроенное подтверждение, `{}` — отказ (проверено вживую на 2.39.0, 10.12).
+    static func antigravityNeutral(_ event: String) -> String? {
+        switch event {
+        case "PreToolUse": return nil
+        case "Stop": return #"{"decision":"allow"}"#
+        default: return "{}"
+        }
     }
 
     static func antigravityCommand(bin: String, event: String) -> String {
-        "\(shellQuote(bin)) --hook antigravity-\(event) || printf '%s\\n' '\(antigravityNeutral(event))' \(marker)"
+        guard let neutral = antigravityNeutral(event) else { return "\(shellQuote(bin)) --hook antigravity-\(event) || true \(marker)" }
+        return "\(shellQuote(bin)) --hook antigravity-\(event) || printf '%s\\n' '\(neutral)' \(marker)"
     }
 
     static func antigravityHookObject(bin: String) -> OJSON {

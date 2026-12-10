@@ -32,7 +32,14 @@ enum IDEHook {
             }
         }
         if event.hasPrefix("antigravity-") {
-            return name == "PreToolUse" || name == "Stop" ? json(["decision": "allow"]) : Data("{}".utf8)
+            // Проверено вживую на Antigravity 2.39.0 (фидбэк 10.12): в PreToolUse `{"decision":"allow"}` — явный обход
+            // встроенного подтверждения (команды с BypassSandbox: true проходят молча), `{}` — отказ, а пустой stdout
+            // с кодом 0 — настоящее «ничего не решаю»: работает штатная политика Antigravity. Поэтому здесь — nil.
+            switch name {
+            case "PreToolUse": return nil
+            case "Stop": return json(["decision": "allow"])   // любое решение, кроме continue, разрешает остановку
+            default: return Data("{}".utf8)
+            }
         }
         return nil
     }
@@ -56,8 +63,9 @@ enum IDEHook {
             }
         }
         switch d {
-        // auto_approve: «одобрить, если по умолчанию спросили бы» — явные правила пользователя Antigravity соблюдаются.
-        case "allow": return json(["decision": "auto_approve"])
+        // В схеме PreToolUse только allow / deny / ask / force_ask (agy-customizations/docs/hooks.md); auto_approve
+        // строгий protojson не принимает и уходит в fail-open.
+        case "allow": return json(["decision": "allow"])
         case "deny": return json(["decision": "deny", "reason": reason ?? "The user denied this action in SimpleIsland"])
         case "ask": return json(["decision": "ask"])
         default: return nil
@@ -145,13 +153,22 @@ enum IDEHook {
         let name = (p["hookEventName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? arg
         var m: [String: Any] = ["v": 1, "ts": Date().timeIntervalSince1970, "agent": "antigravity"]
         func s(_ k: String) -> String? { (p[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        m["session"] = s("conversationId") ?? "antigravity"
-        m["cwd"] = s("cwd") ?? (p["workspacePaths"] as? [String])?.first ?? FileManager.default.currentDirectoryPath
+        // Субагенты: conversationId у них свой, rootConversationId — родительский чат. Кладём под родителя, как в
+        // Claude Code (agentId), их SessionStart/PreInvocation пропускаем, Stop — это subagentstop.
+        let conv = s("conversationId")
+        let root = s("rootConversationId")
+        let isSubagent = conv != nil && root != nil && conv != root
+        m["session"] = root ?? conv ?? "antigravity"
+        if isSubagent { m["agentId"] = conv }
+        // Хук запускается из ~/.gemini/config — текущий каталог процесса тут не проект. Без проекта: cwd "" и
+        // workspacePaths [] (живой payload 2.39.0) → имя «Antigravity».
+        m["cwd"] = (p["workspacePaths"] as? [String])?.first(where: { !$0.isEmpty }) ?? s("cwd") ?? "Antigravity"
         m["prompt"] = clip(s("lastUserInput"), 300)
         let call = p["toolCall"] as? [String: Any]
         let tool = call?["name"] as? String ?? ""
         let args = call?["args"] as? [String: Any] ?? [:]
         m["toolUseId"] = call?["id"] as? String
+        if isSubagent && (name == "SessionStart" || name == "PreInvocation") { return nil }
         switch name {
         case "SessionStart":
             m["ev"] = "sessionstart"
@@ -170,7 +187,9 @@ enum IDEHook {
                 let q = ((args["questions"] as? [[String: Any]])?.first?["question"] as? String) ?? a("Question", "question")
                 m["message"] = "спрашивает" + (q.map { ": " + $0 } ?? "")
             case "run_command":
-                m["ev"] = "permission"
+                // Остров спрашивает только про команды вне песочницы (BypassSandbox: true) — на них и Antigravity
+                // спросил бы; обычные ls / git status идут мимо карточки.
+                m["ev"] = (args["BypassSandbox"] as? Bool) == true ? "permission" : "pretooluse"
                 let (t, input) = antigravityTool(tool, args)
                 m["tool"] = t
                 m["input"] = input
@@ -187,7 +206,9 @@ enum IDEHook {
             if !tool.isEmpty { let (t, input) = antigravityTool(tool, args); m["tool"] = t; m["input"] = input }
         case "Stop":
             let reason = s("terminationReason") ?? ""
-            if let err = s("error") {
+            if isSubagent {
+                m["ev"] = "subagentstop"
+            } else if let err = s("error") {
                 m["ev"] = "stopfailure"
                 m["message"] = clip(err, 600)
             } else if reason == "ERROR" || reason.uppercased().hasPrefix("MAX_") {
@@ -208,6 +229,8 @@ enum IDEHook {
     /// Имена аргументов, кроме CommandLine, — по чужим интеграциям, не по документации.
     static func antigravityTool(_ name: String, _ args: [String: Any]) -> (String, Any) {
         var input = (HookClient.trimmed(args, depth: 0) as? [String: Any]) ?? [:]
+        // toolSummary — короткое описание от самого Antigravity: заголовок карточки и строка активности.
+        if let summary = (args["toolSummary"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) { input["description"] = summary }
         func a(_ keys: String...) -> String? { keys.lazy.compactMap { (args[$0] as? String).flatMap { $0.isEmpty ? nil : $0 } }.first }
         let path = a("AbsolutePath", "TargetFile", "FilePath", "File", "Path", "path", "file_path")
         switch name {
@@ -224,8 +247,14 @@ enum IDEHook {
             return ("Write", input)
         case "edit_file", "replace_file_content", "multi_replace_file_content":
             input["file_path"] = path ?? ""
-            if let o = a("TargetContent", "old_string") { input["old_string"] = String(o.prefix(16000)) }
-            if let n = a("ReplacementContent", "new_string") { input["new_string"] = String(n.prefix(16000)) }
+            // Живой 2.39.0: Path + Target/Replacement или Edits: [{Target, Replacement}]; старые имена — запасные.
+            let first = (args["Edits"] as? [[String: Any]])?.first
+            if let o = a("Target", "TargetContent", "old_string") ?? (first?["Target"] as? String) {
+                input["old_string"] = String(o.prefix(16000))
+            }
+            if let n = a("Replacement", "ReplacementContent", "new_string") ?? (first?["Replacement"] as? String) {
+                input["new_string"] = String(n.prefix(16000))
+            }
             return ("Edit", input)
         case "grep_search", "find_by_name":
             input["pattern"] = a("Query", "Pattern", "query", "pattern") ?? ""

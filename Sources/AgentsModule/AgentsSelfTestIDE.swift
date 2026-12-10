@@ -69,11 +69,36 @@ extension AgentsSelfTest {
               ass?["ev"] as? String == "sessionstart" && ass?["agent"] as? String == "antigravity"
               && ass?["session"] as? String == "ec33ebf9-0cba-4100-8142-c61503f6c587" && ass?["cwd"] as? String == "/workspace/project")
         check("antigravity PreInvocation → thinking", msg("antigravity-PreInvocation", agFixture("PreInvocation", #""invocationNum": 1, "initialNumSteps": 0"#))?["ev"] as? String == "thinking")
-        let run = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""stepIdx": 3, "toolCall": {"id": "toolu_00", "name": "run_command", "args": {"CommandLine": "go test ./...", "Cwd": "/workspace/project"}}"#))
-        check("antigravity run_command → permission Bash, CommandLine → command, toolUseId",
+        let run = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""stepIdx": 3, "toolCall": {"id": "toolu_00", "name": "run_command", "args": {"CommandLine": "go test ./...", "Cwd": "/workspace/project", "BypassSandbox": true, "toolSummary": "Run tests"}}"#))
+        check("antigravity run_command outside sandbox → permission Bash, CommandLine → command, toolUseId, toolSummary → description",
               run?["ev"] as? String == "permission" && run?["tool"] as? String == "Bash"
+              && (run?["input"] as? [String: Any])?["description"] as? String == "Run tests"
               && (run?["input"] as? [String: Any])?["command"] as? String == "go test ./..." && run?["toolUseId"] as? String == "toolu_00",
               "\(String(describing: run))")
+        let sandboxed = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "t0", "name": "run_command", "args": {"CommandLine": "ls", "BypassSandbox": false}}"#))
+        check("antigravity run_command in sandbox → pretooluse, no card", sandboxed?["ev"] as? String == "pretooluse" && sandboxed?["tool"] as? String == "Bash")
+        // Живой payload 2.39.0: edit_file с Path/Target/Replacement и с Edits[].
+        let ed1 = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "e1", "name": "edit_file", "args": {"Path": "/w/a.go", "Target": "old", "Replacement": "new"}}"#))
+        let ed2 = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "e2", "name": "edit_file", "args": {"Path": "/w/b.go", "Edits": [{"Target": "x1", "Replacement": "y1"}]}}"#))
+        let ei1 = ed1?["input"] as? [String: Any], ei2 = ed2?["input"] as? [String: Any]
+        check("antigravity edit_file Target/Replacement and Edits[] → Edit diff",
+              ed1?["tool"] as? String == "Edit" && ei1?["file_path"] as? String == "/w/a.go" && ei1?["old_string"] as? String == "old"
+              && ei1?["new_string"] as? String == "new" && ei2?["old_string"] as? String == "x1" && ei2?["new_string"] as? String == "y1",
+              "\(String(describing: ei1)) \(String(describing: ei2))")
+        // Диалог без проекта: cwd "" и workspacePaths [] → «Antigravity», а не «config» (каталог hooks.json).
+        let noProj = msg("antigravity-SessionStart", #"{"hookEventName": "SessionStart", "conversationId": "c1", "cwd": "", "workspacePaths": []}"#)
+        check("antigravity without project → cwd «Antigravity»", noProj?["cwd"] as? String == "Antigravity", "\(String(describing: noProj?["cwd"]))")
+        // Субагент: conversationId ≠ rootConversationId → под родителя, agentId; старт/PreInvocation пропускаем; Stop → subagentstop.
+        let subBase = #""conversationId": "sub-1", "rootConversationId": "root-1", "workspacePaths": ["/w"], "cwd": "/w""#
+        let subTool = msg("antigravity-PreToolUse", #"{"hookEventName": "PreToolUse", "# + subBase + #", "toolCall": {"id": "s1", "name": "view_file", "args": {"AbsolutePath": "/w/x"}}}"#)
+        check("antigravity subagent tool → parent session + agentId", subTool?["session"] as? String == "root-1" && subTool?["agentId"] as? String == "sub-1")
+        check("antigravity subagent SessionStart/PreInvocation → skipped",
+              msg("antigravity-SessionStart", #"{"hookEventName": "SessionStart", "# + subBase + "}") == nil
+              && msg("antigravity-PreInvocation", #"{"hookEventName": "PreInvocation", "# + subBase + "}") == nil)
+        let subStop = msg("antigravity-Stop", #"{"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "# + subBase + "}")
+        check("antigravity subagent Stop → subagentstop", subStop?["ev"] as? String == "subagentstop" && subStop?["session"] as? String == "root-1")
+        let rootStart = msg("antigravity-SessionStart", #"{"hookEventName": "SessionStart", "conversationId": "root-1", "rootConversationId": "root-1"}"#)
+        check("antigravity root conversation → own session, no agentId", rootStart?["session"] as? String == "root-1" && rootStart?["agentId"] == nil)
         let view = msg("antigravity-PreToolUse", agFixture("PreToolUse", #""stepIdx": 2, "toolCall": {"id": "t1", "name": "view_file", "args": {"AbsolutePath": "/workspace/project/main.go"}}"#))
         check("antigravity view_file → pretooluse Read file_path", view?["ev"] as? String == "pretooluse" && view?["tool"] as? String == "Read"
               && (view?["input"] as? [String: Any])?["file_path"] as? String == "/workspace/project/main.go")
@@ -105,8 +130,9 @@ extension AgentsSelfTest {
               && neutral("cursor-beforeMCPExecution")?["permission"] as? String == "allow")
         check("neutral: cursor beforeSubmitPrompt → continue true, stop → {}",
               neutral("cursor-beforeSubmitPrompt")?["continue"] as? Bool == true && neutral("cursor-stop")?.isEmpty == true)
-        check("neutral: antigravity PreToolUse/Stop → decision allow, others {}",
-              neutral("antigravity-PreToolUse")?["decision"] as? String == "allow" && neutral("antigravity-Stop")?["decision"] as? String == "allow"
+        // PreToolUse: пустой stdout (allow обходит подтверждение Antigravity, {} — отказ; живой 2.39.0).
+        check("neutral: antigravity PreToolUse → empty stdout, Stop → decision allow, others {}",
+              IDEHook.neutralOutput(event: "antigravity-PreToolUse") == nil && neutral("antigravity-Stop")?["decision"] as? String == "allow"
               && neutral("antigravity-SessionStart")?.isEmpty == true && neutral("antigravity-PostToolUse")?.isEmpty == true)
         check("neutral: claude/codex → nil (empty stdout as before)", IDEHook.neutralOutput(event: "PermissionRequest") == nil
               && IDEHook.neutralOutput(event: "codex-notify") == nil)
@@ -123,8 +149,8 @@ extension AgentsSelfTest {
               obj(IDEHook.decisionOutput(event: "cursor-beforeShellExecution", reply: reply("allow"), requestId: "r1"))?["permission"] as? String == "allow"
               && obj(IDEHook.decisionOutput(event: "cursor-beforeShellExecution", reply: reply("ask"), requestId: "r1"))?["permission"] as? String == "ask"
               && IDEHook.decisionOutput(event: "cursor-beforeShellExecution", reply: reply("pass"), requestId: "r1") == nil)
-        check("antigravity allow → auto_approve; deny → deny + reason; ask → ask",
-              obj(IDEHook.decisionOutput(event: "antigravity-PreToolUse", reply: reply("allow"), requestId: "r1"))?["decision"] as? String == "auto_approve"
+        check("antigravity allow → allow; deny → deny + reason; ask → ask",
+              obj(IDEHook.decisionOutput(event: "antigravity-PreToolUse", reply: reply("allow"), requestId: "r1"))?["decision"] as? String == "allow"
               && obj(IDEHook.decisionOutput(event: "antigravity-PreToolUse", reply: reply("deny", "нет"), requestId: "r1"))?["reason"] as? String == "нет"
               && obj(IDEHook.decisionOutput(event: "antigravity-PreToolUse", reply: reply("ask"), requestId: "r1"))?["decision"] as? String == "ask")
         check("reply for another request id → ignored", IDEHook.decisionOutput(event: "cursor-beforeShellExecution", reply: reply("deny", id: "other"), requestId: "r1") == nil)
@@ -173,7 +199,7 @@ extension AgentsSelfTest {
               ag()?.activity ?? "")
         feed(st, "antigravity-PostToolUse", agFixture("PostToolUse", #""toolCall": {"id": "toolu_01", "name": "ask_permission", "args": {}}"#), ts: 14)
         check("antigravity PostToolUse after ask → working", ag()?.status == .working)
-        feed(st, "antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "toolu_02", "name": "run_command", "args": {"CommandLine": "go test ./..."}}"#), ts: 15)
+        feed(st, "antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "toolu_02", "name": "run_command", "args": {"CommandLine": "go test ./...", "BypassSandbox": true}}"#), ts: 15)
         check("antigravity run_command ask off → pass", replies.last?.1["decision"] as? String == "pass" && !st.hasPrompts)
         feed(st, "antigravity-Stop", agFixture("Stop", #""terminationReason": "ERROR", "error": "upstream model timeout", "fullyIdle": true"#), ts: 16)
         check("antigravity Stop error → error status", ag()?.status == .error && ag()?.activity.contains("upstream model timeout") == true, ag()?.activity ?? "")
@@ -348,7 +374,7 @@ extension AgentsSelfTest {
         let n2 = hook(bin, "cursor-beforeShellExecution", "not json", env: env)
         check("e2e cursor garbage stdin → neutral allow", obj(Data(n2.out.utf8))?["permission"] as? String == "allow" && n2.status == 0, n2.out)
         let n3 = hook(bin, "antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "x", "name": "run_command", "args": {"CommandLine": "ls"}}"#), env: none)
-        check("e2e antigravity no server → {\"decision\":\"allow\"}", obj(Data(n3.out.utf8))?["decision"] as? String == "allow" && n3.status == 0, n3.out)
+        check("e2e antigravity no server → empty stdout (Antigravity's own policy), exit 0", n3.out.isEmpty && n3.status == 0, n3.out)
         let n4 = hook(bin, "cursor-beforeSubmitPrompt", cursorFixture("beforeSubmitPrompt", #""prompt": "hi""#), env: none)
         check("e2e cursor beforeSubmitPrompt no server → continue true", obj(Data(n4.out.utf8))?["continue"] as? Bool == true, n4.out)
 
@@ -382,17 +408,20 @@ extension AgentsSelfTest {
 
         // Antigravity: run_command → «Разрешить» → auto_approve; «в приложение» → ask; Stop → allow.
         let akey = "antigravity:ec33ebf9-0cba-4100-8142-c61503f6c587"
-        let run = agFixture("PreToolUse", #""stepIdx": 3, "toolCall": {"id": "toolu_09", "name": "run_command", "args": {"CommandLine": "make deploy"}}"#)
+        let run = agFixture("PreToolUse", #""stepIdx": 3, "toolCall": {"id": "toolu_09", "name": "run_command", "args": {"CommandLine": "make deploy", "BypassSandbox": true}}"#)
         guard let g1 = startHook(bin, ["--hook", "antigravity-PreToolUse"], stdin: run, env: env) else { return }
         check("e2e antigravity ask on → card", wait(ref) { $0.currentPrompt?.tool == "Bash" && $0.focusedPromptSession?.id == akey })
         onMain(ref) { $0.decide(.allow) }
-        check("e2e antigravity allow → auto_approve", obj(Data(finish(g1).out.utf8))?["decision"] as? String == "auto_approve")
+        check("e2e antigravity allow → allow", obj(Data(finish(g1).out.utf8))?["decision"] as? String == "allow")
         guard let g2 = startHook(bin, ["--hook", "antigravity-PreToolUse"], stdin: run, env: env) else { return }
         _ = wait(ref) { $0.hasPrompts }
         onMain(ref) { $0.decide(.terminal) }
         check("e2e antigravity «answer in app» → decision ask", obj(Data(finish(g2).out.utf8))?["decision"] as? String == "ask")
         let view = hook(bin, "antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "t5", "name": "view_file", "args": {"AbsolutePath": "/workspace/project/README.md"}}"#), env: env)
-        check("e2e antigravity non-command tool → allow, no wait", obj(Data(view.out.utf8))?["decision"] as? String == "allow" && view.elapsed < 3)
+        check("e2e antigravity non-command tool → empty stdout, no wait", view.out.isEmpty && view.elapsed < 3, view.out)
+        let inBox = hook(bin, "antigravity-PreToolUse", agFixture("PreToolUse", #""toolCall": {"id": "t6", "name": "run_command", "args": {"CommandLine": "ls", "BypassSandbox": false}}"#), env: env)
+        check("e2e antigravity sandboxed command with ask on → no card, empty stdout", inBox.out.isEmpty && inBox.elapsed < 3
+              && !onMain(ref) { $0.hasPrompts }, inBox.out)
         let stop = hook(bin, "antigravity-Stop", agFixture("Stop", #""executionNum": 1, "terminationReason": "NO_TOOL_CALL", "error": "", "fullyIdle": true"#), env: env)
         check("e2e antigravity Stop → decision allow + session done", obj(Data(stop.out.utf8))?["decision"] as? String == "allow"
               && wait(ref) { $0.sessions.first { $0.id == akey }?.status == .done }, stop.out)
@@ -409,8 +438,8 @@ extension AgentsSelfTest {
             inp.fileHandleForWriting.write(Data("{}".utf8)); try? inp.fileHandleForWriting.close()
             let o = out.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            check("antigravity command with missing binary → prints neutral allow, exit 0",
-                  obj(o)?["decision"] as? String == "allow" && p.terminationStatus == 0, String(data: o, encoding: .utf8) ?? "")
+            check("antigravity PreToolUse command with missing binary → empty stdout, exit 0 (never allow)",
+                  o.isEmpty && p.terminationStatus == 0, String(data: o, encoding: .utf8) ?? "")
         } else { check("run /bin/sh", false) }
         // И с настоящим бинарём через sh — вывод хука один (без запасного printf).
         let real = Process()
