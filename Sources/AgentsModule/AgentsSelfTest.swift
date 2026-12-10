@@ -38,6 +38,9 @@ enum AgentsSelfTest {
         cardTests()
         jsonTests()
         installerTests(home: URL(fileURLWithPath: tmp + "/home", isDirectory: true))
+        ideParseTests()
+        ideStoreTests()
+        ideInstallerTests(home: URL(fileURLWithPath: tmp + "/idehome", isDirectory: true))
 
         // Сервер + хранилище на главном потоке, хуки — настоящими процессами этого же бинаря.
         let sock = tmp + "/a.sock"
@@ -63,6 +66,7 @@ enum AgentsSelfTest {
         let storeRef = UncheckedRef(store)
         Thread.detachNewThread {
             hookFlows(bin: bin, sock: sock, tmp: tmp, store: storeRef)
+            ideHookFlows(bin: bin, sock: sock, tmp: tmp, store: storeRef)
             box.done = true
         }
         while !box.done { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }

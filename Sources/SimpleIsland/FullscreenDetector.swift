@@ -65,7 +65,8 @@ enum FullscreenDetector {
     }
 
     /// Номер полноэкранного окна на экране `screen` (CG) или nil. `safeTop` — высота выреза (0 — нет).
-    static func coveringWindow(screen: CGRect, safeTop: CGFloat, windows: [Window], ownPID: pid_t) -> CGWindowID? {
+    static func coveringWindow(screen: CGRect, safeTop: CGFloat, windows: [Window], ownPID: pid_t,
+                               onOtherSpace: (CGWindowID) -> Bool = { _ in false }) -> CGWindowID? {
         let menuBar = menuBarVisible(screen: screen, windows: windows)
         // Обычное развёрнутое окно встаёт ровно под строкой меню; полноэкранное — выше (под вырезом или с нуля).
         // Высота строки разная: 37 pt на 16" до macOS 27, 33 pt на macOS 27 (08.12: развёрнутое окно Claude
@@ -73,6 +74,9 @@ enum FullscreenDetector {
         let barHeight = menuBarHeight(screen: screen, windows: windows)
         let band = barHeight > 0 ? barHeight - 0.5 : max(safeTop + 3, 22)
         for w in windows where w.layer == 0 && w.pid != ownPID && w.alpha > 0.05 {
+            // Свайп между столами (10.12, «при смене столов свайпом иногда пропадает»): окно полноэкранного стола,
+            // с которого ушли, ещё секунды числится «на экране» с рамкой 0,0 на весь экран — оно не на текущем столе.
+            if onOtherSpace(w.id) { continue }
             let r = w.frame
             guard abs(r.minX - screen.minX) < 2, abs(r.width - screen.width) < 2, abs(r.maxY - screen.maxY) < 2 else {
                 continue
@@ -131,7 +135,8 @@ enum FullscreenDetector {
     /// в списке «на экране» (строка спрятана, но окно есть). Ровно такую же рамку даёт обычное развёрнутое окно при
     /// скрытом Dock — по рамкам их не различить. Различает тип стола: у полноэкранного он 4.
     static func decide(screen: CGRect, safeTop: CGFloat, windows: [Window], ownPID: pid_t,
-                       spaceType: Int?) -> (window: CGWindowID?, reason: Reason) {
+                       spaceType: Int?, onOtherSpace: (CGWindowID) -> Bool = { _ in false })
+        -> (window: CGWindowID?, reason: Reason) {
         if spaceType == SpaceProbe.fullscreenType {
             // Номер окна — для журнала; если окно ещё в анимации — 0.
             let w = windows.first { $0.layer == 0 && $0.pid != ownPID && $0.alpha > 0.05
@@ -139,7 +144,8 @@ enum FullscreenDetector {
                 && $0.frame.minX >= screen.minX - 2 && $0.frame.minX <= screen.minX + 2 }
             return (w?.id ?? 0, .fullscreenSpace)
         }
-        if let id = coveringWindow(screen: screen, safeTop: safeTop, windows: windows, ownPID: ownPID) {
+        if let id = coveringWindow(screen: screen, safeTop: safeTop, windows: windows, ownPID: ownPID,
+                                   onOtherSpace: onOtherSpace) {
             return (id, .coveringWindow)
         }
         return (nil, .none)
@@ -183,6 +189,40 @@ enum SpaceProbe {
     }()
 
     static var isAvailable: Bool { fns != nil }
+
+    private typealias SpacesFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private static let spacesForWindows: SpacesFn? = {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let f = dlsym(h, "SLSCopySpacesForWindows") else { return nil }
+        return unsafeBitCast(f, to: SpacesFn.self)
+    }()
+
+    /// Номера текущих столов всех экранов (`ManagedSpaceID`). nil — API недоступно.
+    static func currentSpaceIDs() -> Set<UInt64>? {
+        guard let (conn, copy) = fns, let arr = copy(conn())?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        return parseCurrentIDs(arr)
+    }
+
+    static func parseCurrentIDs(_ arr: [[String: Any]]) -> Set<UInt64> {
+        Set(arr.compactMap { d -> UInt64? in
+            guard let cur = d["Current Space"] as? [String: Any] else { return nil }
+            return ((cur["ManagedSpaceID"] ?? cur["id64"]) as? NSNumber)?.uint64Value
+        })
+    }
+
+    /// Столы окна (SLSCopySpacesForWindows, маска 7 — все). nil/пусто — неизвестно. Измерено 10.12 на macOS 27:
+    /// окно полноэкранного Chrome — [1167] (его стол), обычные окна — [1], окно «на всех столах» — [5, 1].
+    static func spaces(ofWindow id: CGWindowID) -> [UInt64]? {
+        guard let (conn, _) = fns, let f = spacesForWindows,
+              let arr = f(conn(), 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return nil }
+        return arr.map(\.uint64Value)
+    }
+
+    /// Окно точно не на текущем столе ни одного экрана (оба ответа известны и не пересекаются).
+    static func isOnOtherSpace(_ id: CGWindowID, current: Set<UInt64>?) -> Bool {
+        guard let current, !current.isEmpty, let s = spaces(ofWindow: id), !s.isEmpty else { return false }
+        return current.isDisjoint(with: s)
+    }
 
     /// Идентификатор экрана (UUID заглавными) → тип текущего стола. nil — API недоступно.
     static func currentSpaceTypes() -> [String: Int]? {

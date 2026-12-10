@@ -204,7 +204,8 @@ struct SessionRow: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AgentColors.card(theme)))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture { controller.jump(session) }
-        .help(session.term?.canJump == true ? "Перейти в терминал" : session.cwd)
+        .help(session.agent.isIDE && session.term?.tty == nil ? "Открыть в \(session.agent.title)"
+              : session.term?.canJump == true ? "Перейти в терминал" : session.cwd)
     }
 
     @ViewBuilder private var detail: some View {
@@ -262,10 +263,12 @@ struct PermissionCard: View {
                     Elapsed(since: prompt?.receivedAt ?? session.statusSince, prefix: "ждёт ")
                         .foregroundStyle(theme.secondary)
                     // Явная кнопка «ответить в терминале»: хук отпускается, Claude показывает свой диалог.
-                    AgentButton("В терминал · esc", systemImage: "apple.terminal", style: .hint, height: 22) {
+                    let inApp = session.agent.isIDE && session.term?.tty == nil
+                    AgentButton(inApp ? "В \(session.agent.title) · esc" : "В терминал · esc",
+                                systemImage: inApp ? "macwindow" : "apple.terminal", style: .hint, height: 22) {
                         controller.answerInTerminal(session)
                     }
-                    .help("Ответить в терминале (Esc): остров отпустит запрос, Claude Code спросит в своём окне")
+                    .help("Ответить \(inApp ? "в " + session.agent.title : "в терминале") (Esc): остров отпустит запрос, \(session.agent.title) спросит сам")
                     .fixedSize()
                 }
                 .font(theme.font(12.5, .medium))
@@ -541,6 +544,15 @@ struct AgentsFooter: View {
                         connection("Claude Code", store.integration.claude)
                         Text("·").foregroundStyle(theme.tertiary)
                         connection("Codex", store.integration.codex)
+                        // Cursor и Antigravity — только подключённые: место в подвале узкое.
+                        if store.integration.cursor.isInstalled {
+                            Text("·").foregroundStyle(theme.tertiary)
+                            connection("Cursor", store.integration.cursor)
+                        }
+                        if store.integration.antigravity.isInstalled {
+                            Text("·").foregroundStyle(theme.tertiary)
+                            connection("Antigravity", store.integration.antigravity)
+                        }
                         if let last = store.lastHookEventAt.values.max() {
                             Text("·").foregroundStyle(theme.tertiary)
                             Elapsed(since: last, prefix: "событие ", compact: true).foregroundStyle(theme.tertiary)
@@ -830,6 +842,10 @@ struct AgentsSettingsView: View {
                                install: controller.installClaude, remove: controller.uninstallClaude)
                 integrationRow("Codex", "~/.codex/config.toml (notify)", store.integration.codex,
                                install: controller.installCodex, remove: controller.uninstallCodex)
+                integrationRow("Cursor", "~/.cursor/hooks.json", store.integration.cursor,
+                               install: controller.installCursor, remove: controller.uninstallCursor)
+                integrationRow("Antigravity", "~/.gemini/config/hooks.json", store.integration.antigravity,
+                               install: controller.installAntigravity, remove: controller.uninstallAntigravity)
                 if controller.binaryLooksTemporary {
                     Text("SimpleIsland запущен не из .app — путь к хуку: \(AgentsPaths.executablePath). После переноса приложения переподключи.")
                         .font(.caption).foregroundStyle(.orange)
@@ -842,6 +858,10 @@ struct AgentsSettingsView: View {
             group("Когда агент ждёт") {
                 Toggle("Раскрывать остров на вкладке «Агенты»", isOn: $controller.prefs.autoExpand)
                 Toggle("Сразу забирать клавиатуру для ⌘↩ / ⌘⌫ / Esc", isOn: $controller.prefs.grabKeyboard)
+                Toggle("Cursor: спрашивать в острове перед каждой командой и MCP", isOn: $controller.prefs.cursorAsk)
+                Toggle("Antigravity: спрашивать в острове перед каждой командой", isOn: $controller.prefs.antigravityAsk)
+                Text("Cursor и Antigravity, в отличие от Claude Code, зовут хук перед КАЖДОЙ командой, а не только когда сами спросили бы. Включишь — агент будет ждать ответа острова на каждую (до 55 с, потом — как обычно).")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Звук", selection: $controller.prefs.sound) {
                     ForEach(AgentsPrefs.sounds, id: \.self) { s in Text(AgentsPrefs.soundName(s)).tag(s) }
                 }

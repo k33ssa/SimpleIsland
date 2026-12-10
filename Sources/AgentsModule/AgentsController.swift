@@ -13,6 +13,10 @@ struct AgentsPrefs: Codable, Equatable {
     var keepMinutes = 5
     /// Забирать клавиатуру сразу, как агент спросил (иначе — когда курсор над островом или по клику).
     var grabKeyboard = false
+    /// Карточка разрешения на каждую команду/MCP Cursor (beforeShellExecution/beforeMCPExecution).
+    var cursorAsk = false
+    /// Карточка разрешения на каждую команду Antigravity (PreToolUse run_command).
+    var antigravityAsk = false
 
     static let sounds = ["Tink", "Pop", "Glass", "Purr", "Bottle", ""]
 
@@ -40,6 +44,8 @@ struct AgentsPrefs: Codable, Equatable {
         autoExpand = (try? c.decode(Bool.self, forKey: .autoExpand)) ?? d.autoExpand
         keepMinutes = (try? c.decode(Int.self, forKey: .keepMinutes)) ?? d.keepMinutes
         grabKeyboard = (try? c.decode(Bool.self, forKey: .grabKeyboard)) ?? d.grabKeyboard
+        cursorAsk = (try? c.decode(Bool.self, forKey: .cursorAsk)) ?? d.cursorAsk
+        antigravityAsk = (try? c.decode(Bool.self, forKey: .antigravityAsk)) ?? d.antigravityAsk
     }
 }
 
@@ -52,7 +58,16 @@ final class AgentsController: ObservableObject {
             guard prefs != oldValue else { return }
             if !isSnapshot { context?.saveSettings(prefs) }
             store.keepAfterEnd = TimeInterval(max(1, prefs.keepMinutes) * 60)
+            applyAskPrefs()
         }
+    }
+
+    /// У кого запрос разрешения показывать карточкой (Claude/Codex — всегда).
+    func applyAskPrefs() {
+        var set: Set<AgentKind> = [.claude, .codex]
+        if prefs.cursorAsk { set.insert(.cursor) }
+        if prefs.antigravityAsk { set.insert(.antigravity) }
+        store.islandAsks = set
     }
     /// Текст последнего действия установщика (подвал/настройки).
     @Published var installMessage: String?
@@ -90,6 +105,8 @@ final class AgentsController: ObservableObject {
     private var resignObserver: NSObjectProtocol?
     private var settingsWatcher: FileWatcher?
     private var codexWatcher: FileWatcher?
+    private var cursorWatcher: FileWatcher?
+    private var antigravityWatcher: FileWatcher?
     private var tick: AnyCancellable?
     private var wakeCheck: DispatchWorkItem?
     private var probeProcess: ManagedProcess?
@@ -106,6 +123,7 @@ final class AgentsController: ObservableObject {
         isSnapshot = context.isSnapshot
         prefs = context.loadSettings(AgentsPrefs.self) ?? AgentsPrefs()
         store.keepAfterEnd = TimeInterval(max(1, prefs.keepMinutes) * 60)
+        applyAskPrefs()
         refreshIntegration()
         // Статус подключения — по событиям файла (правка руками, переустановка), без опроса.
         let home = AgentsPaths.home
@@ -113,6 +131,10 @@ final class AgentsController: ObservableObject {
         settingsWatcher?.start()
         codexWatcher = FileWatcher(url: Installer.codexConfig(home: home)) { [weak self] in self?.refreshIntegration() }
         codexWatcher?.start()
+        cursorWatcher = FileWatcher(url: Installer.cursorHooks(home: home)) { [weak self] in self?.refreshIntegration() }
+        cursorWatcher?.start()
+        antigravityWatcher = FileWatcher(url: Installer.antigravityHooks(home: home)) { [weak self] in self?.refreshIntegration() }
+        antigravityWatcher?.start()
 
         startServer()
         // После сна/блокировки/смены сессии — проверить, что сокет слушает (файл могли удалить, дескриптор — закрыть),
@@ -214,6 +236,8 @@ final class AgentsController: ObservableObject {
         bag.removeAll()
         settingsWatcher?.stop(); settingsWatcher = nil
         codexWatcher?.stop(); codexWatcher = nil
+        cursorWatcher?.stop(); cursorWatcher = nil
+        antigravityWatcher?.stop(); antigravityWatcher = nil
         tick = nil
         wakeCheck?.cancel(); wakeCheck = nil
         finishProbe(.idle)
@@ -438,6 +462,14 @@ final class AgentsController: ObservableObject {
             }
             return
         }
+        // Cursor/Antigravity из приложения (хук без терминала) — открыть папку проекта в нём. CLI в терминале
+        // (cursor-agent, agy) — как обычно, по tty.
+        if s.agent.isIDE, s.term?.tty == nil, s.term?.tmuxPane == nil {
+            if !IDEApps.open(s.agent, workspace: s.cwd, hint: s.term?.bundleId) {
+                NSLog("SimpleIsland agents: %@ не найден — открыть сессию негде", s.agent.title)
+            }
+            return
+        }
         guard let t = s.term else { return }
         jumpTerminal(t)
     }
@@ -471,6 +503,10 @@ final class AgentsController: ObservableObject {
         let codex = Installer.codexStatus(home: home, bin: bin)
         if store.integration.claude != claude { store.integration.claude = claude }
         if store.integration.codex != codex { store.integration.codex = codex }
+        let cursor = Installer.cursorStatus(home: home, bin: bin)
+        let antigravity = Installer.antigravityStatus(home: home, bin: bin)
+        if store.integration.cursor != cursor { store.integration.cursor = cursor }
+        if store.integration.antigravity != antigravity { store.integration.antigravity = antigravity }
     }
 
     // MARK: - «Проверить» (AG2)
@@ -537,6 +573,10 @@ final class AgentsController: ObservableObject {
     func uninstallClaude() { runInstaller { home, _ in try Installer.uninstallClaude(home: home) } }
     func installCodex() { runInstaller { try Installer.installCodex(home: $0, bin: $1) } }
     func uninstallCodex() { runInstaller { home, _ in try Installer.uninstallCodex(home: home) } }
+    func installCursor() { runInstaller { try Installer.installCursor(home: $0, bin: $1) } }
+    func uninstallCursor() { runInstaller { home, _ in try Installer.uninstallCursor(home: home) } }
+    func installAntigravity() { runInstaller { try Installer.installAntigravity(home: $0, bin: $1) } }
+    func uninstallAntigravity() { runInstaller { home, _ in try Installer.uninstallAntigravity(home: home) } }
 
     private func runInstaller(_ f: (URL, String) throws -> Installer.Outcome) {
         guard !isSnapshot else { return }
@@ -556,12 +596,20 @@ final class AgentsController: ObservableObject {
     }
 }
 
-/// Значок агента: Claude — «искра», Codex — «</>».
+/// Значок агента: Claude — «искра», Codex — «</>», Cursor — стрелка-курсор, Antigravity — «взлёт».
 struct AgentGlyph: View {
     var agent: AgentKind
     var size: CGFloat = 11.5
+    static func symbol(_ a: AgentKind) -> String {
+        switch a {
+        case .claude: return "sparkle"
+        case .codex: return "chevron.left.forwardslash.chevron.right"
+        case .cursor: return "cursorarrow.rays"
+        case .antigravity: return "arrow.up.circle"
+        }
+    }
     var body: some View {
-        Image(systemName: agent == .claude ? "sparkle" : "chevron.left.forwardslash.chevron.right")
+        Image(systemName: Self.symbol(agent))
             .font(.system(size: size, weight: .bold))
     }
 }

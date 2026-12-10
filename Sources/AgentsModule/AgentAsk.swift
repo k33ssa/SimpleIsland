@@ -117,7 +117,7 @@ struct AskPresentation: Equatable {
             return p("Запустить субагента", s("description") ?? s("subagent_type"), "субагент", "person.2")
         case "AskUserQuestion":
             let qs = AgentQuestion.parse(input)
-            let who = agent == .codex ? "Codex" : "Claude"
+            let who = agent.who
             return AskPresentation(kind: .question, title: who + " спрашивает",
                                    subtitle: qs.count > 1 ? "\(qs.count) " + plural(qs.count, "вопрос", "вопроса", "вопросов") : nil,
                                    category: "вопрос", symbol: "questionmark.bubble")

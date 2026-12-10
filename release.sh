@@ -22,7 +22,7 @@ SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 
 # 2. release
 gh release create "v$VER" "$ZIP" -R k33ssa/$NAME --title "$NAME $VER" --notes-file - <<NOTES
-A Dynamic Island for the Mac notch: now playing with synced lyrics, today at a glance, a file shelf, Claude Code / Codex agents, volume and brightness indicators, menu bar cleanup.
+A Dynamic Island for the Mac notch: now playing with synced lyrics, today at a glance, a file shelf, Claude Code / Codex / Cursor / Antigravity agents, volume and brightness indicators, menu bar cleanup.
 
 ## Downloads
 

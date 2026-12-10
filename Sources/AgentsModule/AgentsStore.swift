@@ -2,9 +2,27 @@ import Foundation
 import IslandCore
 import SwiftUI
 
-enum AgentKind: String, Codable, Sendable {
-    case claude, codex
-    var title: String { self == .claude ? "Claude Code" : "Codex" }
+enum AgentKind: String, Codable, Sendable, CaseIterable {
+    case claude, codex, cursor, antigravity
+    var title: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .cursor: return "Cursor"
+        case .antigravity: return "Antigravity"
+        }
+    }
+    /// Короткое имя «кто спрашивает».
+    var who: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .cursor: return "Cursor"
+        case .antigravity: return "Antigravity"
+        }
+    }
+    /// Агент живёт в приложении-IDE (Cursor, Antigravity): прыжок — открыть папку проекта в нём.
+    var isIDE: Bool { self == .cursor || self == .antigravity }
 }
 
 enum SessionStatus: Equatable {
@@ -143,6 +161,8 @@ struct AgentSession: Identifiable, Equatable {
     var turnEnded = false
     /// Субагенты (`agent_id`), уже приславшие SubagentStop: их запоздалые события игнорируются.
     var endedSubagents: [String] = []
+    /// Последний ответ агента до Stop (Cursor шлёт его отдельным событием afterAgentResponse).
+    var lastReply: String?
 
     /// Имя проекта: хвост пути (у рабочих копий и общих имён — с родителем), см. `ProjectName.pretty`.
     static func projectName(_ cwd: String) -> String { ProjectName.pretty(cwd: cwd) }
@@ -177,6 +197,8 @@ enum PermissionDecision: Equatable {
 struct IntegrationState: Equatable {
     var claude: Installer.Status = .notInstalled
     var codex: Installer.Status = .notInstalled
+    var cursor: Installer.Status = .notInstalled
+    var antigravity: Installer.Status = .notInstalled
     var lastMessage: String?
 }
 
@@ -244,6 +266,10 @@ final class AgentsStore: ObservableObject {
     var staleAfter: TimeInterval = 6 * 3600
     /// Codex не шлёт «сессия закончилась» — убираем «готово» через это время.
     var codexKeep: TimeInterval = 30 * 60
+    /// У каких агентов запрос разрешения показывать карточкой. Claude/Codex — всегда (их PermissionRequest приходит,
+    /// только когда агент и так спросил бы). Cursor/Antigravity шлют «перед командой» на КАЖДУЮ команду — по умолчанию
+    /// не спрашиваем: хуку сразу уходит `pass` (нейтральный ответ), команда видна как обычная активность.
+    var islandAsks: Set<AgentKind> = [.claude, .codex]
 
     private var expiryWork: DispatchWorkItem?
     /// Сколько моноширинных символов влезает в строку превью (от ширины острова) — для переноса команд Bash.
@@ -335,8 +361,19 @@ final class AgentsStore: ObservableObject {
         case "userpromptsubmit":
             s.turnEnded = false
             s.endedSubagents = []
+            s.lastReply = nil
             dropPrompts(&s)
             set(.working, "думает…")
+        case "thinking":
+            // Antigravity PreInvocation: перед каждым вызовом модели (в том числе первым после запроса).
+            s.turnEnded = false
+            if s.prompts.isEmpty { set(.working, "думает…") }
+        case "agentresponse":
+            if let t = m.lastMessage, !t.isEmpty { s.lastReply = t }
+        case "attention":
+            // Агент ждёт ответа в своём приложении (Antigravity ask_permission / ask_question): карточки нет.
+            s.turnEnded = false
+            if s.prompts.isEmpty { set(.waiting, Self.lowerFirst(m.message ?? "ждёт ответа")); attention = true }
         case "pretooluse":
             if resumesTurn { s.turnEnded = false }
             // Карточку не трогаем: PreToolUse идёт до PermissionRequest, а параллельные вызовы спрашивают по очереди.
@@ -349,6 +386,11 @@ final class AgentsStore: ObservableObject {
             if s.prompts.isEmpty, s.status != .ended {
                 set(.working, m.ev == "permissiondenied" ? "отказано, думает…" : "думает…")
             }
+        case "permission" where !islandAsks.contains(agent):
+            // Спрашивать в острове выключено: хук отпустить сразу, вызов показать как активность.
+            if let c = connection { reply?(c, Self.passData(id: m.id ?? "")) }
+            s.turnEnded = false
+            if s.prompts.isEmpty { set(.working, Self.activityText(tool: m.tool ?? "", input: m.input, cwd: s.cwd)) }
         case "permission":
             let tool = m.tool ?? "?"
             // Живой запрос держит хук агента — значит, ход идёт (Stop мог быть заблокирован чужим Stop-хуком).
@@ -375,8 +417,9 @@ final class AgentsStore: ObservableObject {
         case "stop":
             s.turnEnded = true
             dropPrompts(&s)
-            let last = m.lastMessage.map { ToolPreview.clip(ToolPreview.firstLine($0), 80) }
-            set(.done, (last?.isEmpty == false) ? "готово · " + last! : "готово")
+            let last = (m.lastMessage ?? s.lastReply).map { ToolPreview.clip(ToolPreview.firstLine($0), 80) }
+            if m.kind == "aborted" { set(.done, "остановлен") }
+            else { set(.done, (last?.isEmpty == false) ? "готово · " + last! : "готово") }
         case "stopfailure":
             s.turnEnded = true
             dropPrompts(&s)
@@ -459,6 +502,11 @@ final class AgentsStore: ObservableObject {
         afterPromptChange()
     }
 
+    /// «В острове не спрашиваю» — хук печатает свой нейтральный ответ.
+    static func passData(id: String) -> Data {
+        (try? JSONSerialization.data(withJSONObject: ["id": id, "decision": "pass"])) ?? Data()
+    }
+
     static func replyData(id: String, decision: PermissionDecision, prompt: PermissionPrompt) -> Data {
         var r: [String: Any] = ["id": id]
         switch decision {
@@ -493,7 +541,8 @@ final class AgentsStore: ObservableObject {
 
     func expiry(of s: AgentSession) -> Date {
         if let e = s.endedAt { return e.addingTimeInterval(keepAfterEnd) }
-        if s.agent == .codex, s.status == .done { return s.updatedAt.addingTimeInterval(codexKeep) }
+        // Codex и Antigravity не шлют «сессия закончилась».
+        if s.agent == .codex || s.agent == .antigravity, s.status == .done { return s.updatedAt.addingTimeInterval(codexKeep) }
         return s.updatedAt.addingTimeInterval(staleAfter)
     }
 

@@ -384,13 +384,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let windows = FullscreenDetector.liveWindows()
         // --- shelfbar --- тип текущего стола каждого экрана: полноэкранный (4) — прячем, что бы ни было с рамками.
         let spaces = SpaceProbe.currentSpaceTypes()
+        let currentIDs = SpaceProbe.currentSpaceIDs()
         var found: [CGDirectDisplayID: CGWindowID] = [:]
         var reasons: [CGDirectDisplayID: FullscreenDetector.Reason] = [:]
         for c in controllers {
             let cg = FullscreenDetector.cgFrame(of: c.descriptor.frame)
             let space = spaces.flatMap { SpaceProbe.spaceType(for: SpaceProbe.uuid(of: c.descriptor.displayID), in: $0) }
             let d = FullscreenDetector.decide(screen: cg, safeTop: c.descriptor.safeArea.top, windows: windows,
-                                              ownPID: getpid(), spaceType: space)
+                                              ownPID: getpid(), spaceType: space,
+                                              onOtherSpace: { SpaceProbe.isOnOtherSpace($0, current: currentIDs) })
             if let id = d.window {
                 found[c.descriptor.displayID] = id
                 reasons[c.descriptor.displayID] = d.reason

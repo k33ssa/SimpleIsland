@@ -24,6 +24,10 @@ enum HookClient {
         guard let i = args.firstIndex(of: "--hook"), i + 1 < args.count else { return 0 }
         let event = args[i + 1]
         if event == "ping" { return ping(args, after: i + 1) }
+        // Cursor и Antigravity разбирают stdout хука как JSON, а сбой ответа в хуках разрешений считают отказом
+        // (Antigravity — любой сбой). Поэтому у них «ничего не решаю» — явный нейтральный JSON на любом пути выхода.
+        var out: Data? = IDEHook.neutralOutput(event: event)
+        defer { if let out { FileHandle.standardOutput.write(out + Data([0x0A])) } }
         let payload: [String: Any]
         if event == "codex-notify" {
             // Codex передаёт один JSON последним аргументом (argv, не stdin).
@@ -48,9 +52,13 @@ enum HookClient {
 
         let env = ProcessInfo.processInfo.environment
         let timeout = env["SIMPLEISLAND_HOOK_TIMEOUT"].flatMap(Double.init) ?? defaultPermissionTimeout
-        guard let reply = UnixSocket.readLine(fd, deadline: Date().addingTimeInterval(timeout)),
-              let out = decisionOutput(reply: reply, requestId: requestId, payload: payload) else { return 0 }
-        FileHandle.standardOutput.write(out + Data([0x0A]))
+        guard let reply = UnixSocket.readLine(fd, deadline: Date().addingTimeInterval(timeout)) else { return 0 }
+        if IDEHook.isIDE(event) {
+            if let o = IDEHook.decisionOutput(event: event, reply: reply, requestId: requestId) { out = o }
+            return 0
+        }
+        guard let o = decisionOutput(reply: reply, requestId: requestId, payload: payload) else { return 0 }
+        out = o
         return 0
     }
 
@@ -87,6 +95,11 @@ enum HookClient {
 
     /// Хук-JSON Claude Code / Codex → строка протокола. nil — событие не наше.
     static func makeMessage(event: String, payload p: [String: Any]) -> [String: Any]? {
+        if IDEHook.isIDE(event) {
+            guard var m = IDEHook.makeMessage(event: event, payload: p) else { return nil }
+            if let t = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(TermInfo.current())) { m["term"] = t }
+            return m
+        }
         var m: [String: Any] = ["v": 1, "ts": Date().timeIntervalSince1970]
         func str(_ k: String, max: Int = 4000) -> String? {
             guard let s = p[k] as? String, !s.isEmpty else { return nil }

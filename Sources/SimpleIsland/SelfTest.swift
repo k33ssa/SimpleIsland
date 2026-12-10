@@ -324,6 +324,13 @@ enum CoreSelfTest {
         check(decide(animating, nil).0 == 33, "без SkyLight во время анимации — запасное правило по окну 0,0 на весь экран")
         check(decide([menubar, chrome(40, 37, 1080)], 0).0 == nil, "обычный стол, развёрнутое окно при скрытом Dock — не прячем (выход)")
         check(decide([menubar, chrome(41, 0, 1117)], 0) == (41, .coveringWindow), "обычный стол, игра поверх строки меню — прячем")
+        // Живой случай 09.12 16:41: свайп со стола полноэкранного Chrome — его окно 0,0 на весь экран ещё в списке.
+        let swipe = FullscreenDetector.decide(screen: main, safeTop: 32, windows: [menubar, chrome(42, 0, 1117)], ownPID: 999,
+                                              spaceType: 0, onOtherSpace: { $0 == 42 })
+        check(swipe.window == nil, "свайп: окно полноэкранного стола, который ушёл, — не прячем")
+        check(SpaceProbe.parseCurrentIDs([["Current Space": ["ManagedSpaceID": 1, "type": 0]],
+                                          ["Current Space": ["ManagedSpaceID": 1167, "type": 4]]]) == [1, 1167],
+              "номера текущих столов из SLSCopyManagedDisplaySpaces")
         let probe = SpaceProbe.parse([
             ["Display Identifier": "37d8832a-2d66-02ca-b9f7-8f30a301b230", "Current Space": ["type": 4, "ManagedSpaceID": 2212]],
             ["Display Identifier": "AAAA", "Current Space": ["type": 0]],

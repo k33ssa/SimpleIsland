@@ -4,7 +4,7 @@
 
 **[Русская версия ниже](#русский)**
 
-SimpleIsland turns the MacBook notch into a Dynamic Island: what is playing with lyrics synced to the music, your day at a glance, a shelf for files, live Claude Code and Codex sessions with one-click permissions, clean volume and brightness indicators, and a tidy menu bar. On Macs without a notch it sits at the top of the screen the same way.
+SimpleIsland turns the MacBook notch into a Dynamic Island: what is playing with lyrics synced to the music, your day at a glance, a shelf for files, live Claude Code, Codex, Cursor and Antigravity sessions with one-click permissions, clean volume and brightness indicators, and a tidy menu bar. On Macs without a notch it sits at the top of the screen the same way.
 
 Written in Swift, built with SwiftPM, no telemetry, no account, no paid tiers. A free, open-source alternative to NotchNook, Alcove and Boring Notch. The interface is in Russian for now.
 
@@ -55,7 +55,7 @@ brew tap DomT4/autoupdate && brew trust DomT4/autoupdate && brew autoupdate star
 - **Media** — cover, controls, seek bar and output device for Music, Spotify and browsers; song lyrics from several open sources, synced word by word with the sound, animated like in Apple Music.
 - **Today** — next calendar event with a "Join" button, weather, system load, batteries of the Mac and AirPods, clipboard history, quick toggles.
 - **Shelf** — drop files on the notch and keep them there; AirDrop, zip, image conversion, text recognition (OCR), background removal, your own actions.
-- **Agents** — live Claude Code and Codex sessions: what each one is doing, permission requests with the diff, questions with answer buttons, plans. Approve in one click without switching to the terminal. The hooks are installed only when you press the button.
+- **Agents** — live Claude Code, Codex, Cursor and Antigravity sessions: what each one is doing, permission requests with the diff, questions with answer buttons, plans. Approve in one click without switching to the terminal. The hooks are installed only when you press the button.
 - **Indicators** — volume, brightness, keyboard backlight, charging, headphones with AirPods battery, keyboard layout, Caps Lock, camera and microphone in use — neatly around the notch instead of the system pop-ups.
 - **Menu bar cleanup** — move extra menu bar icons into the island, hide them or quit their apps; see what macOS hides behind the notch.
 - **Widget catalog** — optional widgets: a Music equalizer with a live spectrum and a status widget for [Vafa](https://github.com/k33ssa/vafa).
@@ -103,7 +103,7 @@ Self-tests run without windows or permissions: `swift build && .build/debug/Simp
 - A borderless panel above the menu bar, drawn with SwiftUI and Core Animation; it follows displays, sleep and full-screen spaces.
 - Now playing comes from MediaRemote through a small helper library (`Helpers/MediaRemote`), with AppleScript as a fallback.
 - Lyrics: the bundled LyricsCore engine (TTML/LRC parsing, matching, a cascade of sources, cache).
-- Agents: Claude Code / Codex hooks call the same binary (`SimpleIsland --hook <Event>`), which talks to the island over a Unix socket.
+- Agents: Claude Code / Codex / Cursor / Antigravity hooks call the same binary (`SimpleIsland --hook <Event>`), which talks to the island over a Unix socket.
 - Every feature is a separate SwiftPM module that depends only on `IslandCore`.
 
 ## License
@@ -120,7 +120,7 @@ dynamic island mac, macbook notch app, notch utility, notchnook alternative, alc
 
 ## Русский
 
-**SimpleIsland** — «Dynamic Island» для выреза MacBook: что играет, с текстом песни синхронно со звуком; день одним взглядом; полка для файлов; сессии Claude Code и Codex с разрешениями в один клик; аккуратные индикаторы громкости и яркости; уборка строки меню. На Mac без выреза остров так же живёт вверху экрана. Бесплатно, открытый код, без телеметрии, аккаунтов и платных уровней. Замена NotchNook, Alcove и Boring Notch.
+**SimpleIsland** — «Dynamic Island» для выреза MacBook: что играет, с текстом песни синхронно со звуком; день одним взглядом; полка для файлов; сессии Claude Code, Codex, Cursor и Antigravity с разрешениями в один клик; аккуратные индикаторы громкости и яркости; уборка строки меню. На Mac без выреза остров так же живёт вверху экрана. Бесплатно, открытый код, без телеметрии, аккаунтов и платных уровней. Замена NotchNook, Alcove и Boring Notch.
 
 ### Скачать
 
@@ -151,7 +151,7 @@ brew trust k33ssa/tap && brew install --cask k33ssa/tap/simpleisland
 - **Медиа** — обложка, управление, перемотка, устройство вывода; тексты песен из нескольких открытых источников, синхронно со звуком, анимация как в Apple Music.
 - **Сегодня** — ближайшая встреча с кнопкой «Подключиться», погода, нагрузка, батареи, буфер обмена, быстрые тумблеры.
 - **Полка** — бросить файлы на остров; AirDrop, zip, конвертер, распознавание текста, удаление фона, свои действия.
-- **Агенты** — сессии Claude Code и Codex: что делают, запросы разрешений с diff, вопросы с кнопками, планы — ответить в один клик.
+- **Агенты** — сессии Claude Code, Codex, Cursor и Antigravity: что делают, запросы разрешений с diff, вопросы с кнопками, планы — ответить в один клик.
 - **Индикаторы** — громкость, яркость, подсветка, зарядка, наушники, раскладка, Caps Lock, камера и микрофон — вокруг выреза вместо системных окошек.
 - **Значки строки меню** — лишние значки в остров, спрятать или закрыть; видно, что macOS прячет под вырезом.
 - **Каталог виджетов** — эквалайзер Музыки со спектром, статус [Vafa](https://github.com/k33ssa/vafa).
