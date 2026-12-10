@@ -90,7 +90,7 @@ final class IslandController {
     let model: IslandModel
     private var bag = Set<AnyCancellable>()
     private var occlusionObserver: NSObjectProtocol?
-    private var hiddenByRule = false
+    private(set) var hiddenByRule = false
     /// Окно реально видно на экране (`occlusionState`). Не видно → движение `.off`.
     private(set) var isPanelVisible = true
     /// Склейка `invalidateLayout` модулей: один пересчёт на шаг цикла и не больше `layoutBurstLimit` за 100 мс
@@ -342,7 +342,9 @@ final class IslandController {
         guard hidden != hiddenByRule else { return }
         hiddenByRule = hidden
         if hidden { model.collapse(); hide(); updateMotion() } else { show() }
+        NotificationCenter.default.post(name: Self.ruleVisibilityChanged, object: self)
     }
+    static let ruleVisibilityChanged = Notification.Name("SimpleIsland.ruleVisibilityChanged")
 
     /// Зона острова в глобальных координатах (для решения «пропускать клики или нет»).
     func islandRect() -> NSRect {

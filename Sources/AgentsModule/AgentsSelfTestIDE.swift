@@ -87,6 +87,9 @@ extension AgentsSelfTest {
               "\(String(describing: ei1)) \(String(describing: ei2))")
         // Диалог без проекта: cwd "" и workspacePaths [] → «Antigravity», а не «config» (каталог hooks.json).
         let noProj = msg("antigravity-SessionStart", #"{"hookEventName": "SessionStart", "conversationId": "c1", "cwd": "", "workspacePaths": []}"#)
+        check("footer: only installed, short names; nothing installed → Claude Code",
+              AgentsFooter.footerItems(IntegrationState()).map(\.0) == ["Claude Code"]
+              && AgentsFooter.footerItems({ var i = IntegrationState(); i.antigravity = .installed; i.claude = .installed; return i }()).map(\.0) == ["Claude", "Antigravity"])
         check("antigravity without project → cwd «Antigravity»", noProj?["cwd"] as? String == "Antigravity", "\(String(describing: noProj?["cwd"]))")
         // Субагент: conversationId ≠ rootConversationId → под родителя, agentId; старт/PreInvocation пропускаем; Stop → subagentstop.
         let subBase = #""conversationId": "sub-1", "rootConversationId": "root-1", "workspacePaths": ["/w"], "cwd": "/w""#

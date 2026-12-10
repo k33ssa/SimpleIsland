@@ -120,6 +120,15 @@ public final class ActivityCenter: ObservableObject {
 
     /// События внимания: moduleId → событие. В полноэкранном — точка у выреза (одна, самая важная).
     @Published public private(set) var attention: [String: AttentionState] = [:]
+    /// Модули, у которых в острове висит карточка, ждущая ответа (агент ждёт разрешения). В отличие от `attention`
+    /// не гаснет от «просмотра»: снимает её сам модуль, когда ответ дан. По настройке «важное в полноэкранном» остров
+    /// с такой карточкой показывается поверх полноэкранного приложения (живой фидбэк 10.12: иначе ни острова, ни точки).
+    @Published public private(set) var needsAnswer: Set<String> = []
+
+    public func setNeedsAnswer(_ on: Bool, for moduleId: String) {
+        if on { if !needsAnswer.contains(moduleId) { needsAnswer.insert(moduleId) } }
+        else if needsAnswer.contains(moduleId) { needsAnswer.remove(moduleId) }
+    }
 
     private var order: [String: Int] = [:]
     private var seq = 0

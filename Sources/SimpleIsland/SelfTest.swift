@@ -328,6 +328,12 @@ enum CoreSelfTest {
         let swipe = FullscreenDetector.decide(screen: main, safeTop: 32, windows: [menubar, chrome(42, 0, 1117)], ownPID: 999,
                                               spaceType: 0, onOtherSpace: { $0 == 42 })
         check(swipe.window == nil, "свайп: окно полноэкранного стола, который ушёл, — не прячем")
+        // Фидбэк 10.12 (Antigravity в полноэкранном): карточка агента ждёт ответа — остров поверх, по настройке.
+        check(AppDelegate.showOverFullscreen(critical: false, needsAnswer: true, setting: true)
+              && !AppDelegate.showOverFullscreen(critical: false, needsAnswer: true, setting: false)
+              && !AppDelegate.showOverFullscreen(critical: false, needsAnswer: false, setting: true)
+              && AppDelegate.showOverFullscreen(critical: true, needsAnswer: false, setting: true),
+              "полноэкранный: карточка агента или «нужен ответ» — остров поверх, только при включённой настройке")
         check(SpaceProbe.parseCurrentIDs([["Current Space": ["ManagedSpaceID": 1, "type": 0]],
                                           ["Current Space": ["ManagedSpaceID": 1167, "type": 4]]]) == [1, 1167],
               "номера текущих столов из SLSCopyManagedDisplaySpaces")

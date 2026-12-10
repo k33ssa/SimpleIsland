@@ -175,7 +175,8 @@ struct AgentSession: Identifiable, Equatable {
 
     /// «Claude Code · вкладка 2», «Claude Code · ssh devbox».
     var subtitle: String {
-        [agent.title, term?.placeLabel].compactMap { $0 }.joined(separator: " · ")
+        // Чат без проекта называется именем агента («Antigravity») — второй раз его не пишем.
+        [project == agent.title ? nil : agent.title, term?.placeLabel].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Ждёт пользователя: статус или висящая карточка разрешения.

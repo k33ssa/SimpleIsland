@@ -300,6 +300,7 @@ final class AgentsController: ObservableObject {
         if let fresh = s.first(where: { $0.status == .done && !doneIds.contains($0.id) }) { freshDone = fresh.project }
         if let f = freshDone, !s.contains(where: { $0.status == .done && $0.project == f }) { freshDone = nil }
         doneIds = nowDone
+        ctx.setNeedsAnswer(store.hasPrompts)
         let att = Self.attention(sessions: s, freshDone: freshDone)
         let attKey = att.map { "\($0.kind.rawValue)|\($0.text)" }
         if attKey != lastAttention {

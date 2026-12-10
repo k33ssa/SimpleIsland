@@ -163,6 +163,8 @@ final class ClickAwayTrap {
             env.island.$isFileDragActive.map { _ in () }.eraseToAnyPublisher(),
             env.settings.$data.map(\.clickAwayOnlyCollapses).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             env.island.$expandHolds.map { _ in () }.eraseToAnyPublisher(),
+            // Остров спрятан/показан правилом полноэкранного — ловушка только для видимых.
+            NotificationCenter.default.publisher(for: IslandController.ruleVisibilityChanged).map { _ in () }.eraseToAnyPublisher(),
         ]
         Publishers.MergeMany(changes)
             .sink { [weak self] in self?.scheduleRefresh() }
@@ -208,7 +210,9 @@ final class ClickAwayTrap {
             && !c.ownWindowActive && !c.voiceOver
     }
 
-    var anyExpanded: Bool { controllers().contains { $0.model.expanded } }
+    /// Только видимые острова: спрятанный правилом (полноэкранный) раскрытый остров не должен вешать невидимые
+    /// ловушки кликов на все экраны (живой фидбэк 10.12).
+    var anyExpanded: Bool { controllers().contains { $0.model.expanded && !$0.hiddenByRule } }
 
     var wanted: Bool { Self.shouldShow(conditions) }
 

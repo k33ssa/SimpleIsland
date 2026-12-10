@@ -147,6 +147,8 @@ public final class ModuleContext {
     public func setAttention(_ kind: AttentionKind?, text: String = "", opensTab: String? = nil) {
         activities.setAttention(kind, text: text, opensTab: opensTab, for: moduleId)
     }
+    /// В острове карточка, которая ждёт ответа (снять — false, когда ответили). См. `ActivityCenter.needsAnswer`.
+    public func setNeedsAnswer(_ on: Bool) { activities.setNeedsAnswer(on, for: moduleId) }
     /// Свечение под островом без активности (напр. цвет обложки), своё у каждого модуля. nil — снять.
     /// Видно в раскрытом острове на вкладке модуля и в компакте, если главная активность — этого модуля.
     public func setGlow(_ colors: [Color]?) { activities.setAmbientGlow(colors, for: moduleId) }

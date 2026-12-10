@@ -336,6 +336,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Экраны (displayID), занятые полноэкранным окном, и номер этого окна.
     private var fullscreenWindows: [CGDirectDisplayID: CGWindowID] = [:]
     private var criticalShown = false
+    /// Поверх полноэкранного: карточка «нужен ответ» или карточка агента, ждущая решения (по настройке).
+    private var showOverFullscreen: Bool {
+        Self.showOverFullscreen(critical: criticalShown, needsAnswer: !env.activities.needsAnswer.isEmpty,
+                                setting: env.settings.data.showCriticalInFullscreen)
+    }
+    static func showOverFullscreen(critical: Bool, needsAnswer: Bool, setting: Bool) -> Bool {
+        setting && (critical || needsAnswer)
+    }
 
     /// --- shelfbar --- после события ещё `pollWindow` секунд — проверка раз в секунду (SharedTicker); потом тишина.
     private var fullscreenPoll: AnyCancellable?
@@ -423,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyHiddenByRule() {
-        let showCritical = criticalShown && env.settings.data.showCriticalInFullscreen
+        let showCritical = showOverFullscreen
         let top = env.activities.topAttention
         var alive = Set<CGDirectDisplayID>()
         for c in controllers {
@@ -503,6 +511,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .removeDuplicates()
             .sink { [weak self] _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyHiddenByRule() } } }
             .store(in: &bag)
+        env.activities.$needsAnswer
+            .removeDuplicates()
+            .sink { [weak self] _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyHiddenByRule() } } }
+            .store(in: &bag)
         env.notifications.$current
             .sink { [weak self] n in
                 MainActor.assumeIsolated {
@@ -516,10 +528,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             .store(in: &bag)
-        // Открыли вкладку модуля — его событие просмотрено.
+        // Открыли вкладку модуля — его событие просмотрено. Но не когда вкладку открыл сам модуль (автораскрытие)
+        // на спрятанном правилом острове: пользователь ничего не видел, точка у выреза должна остаться (фидбэк 10.12).
         env.island.$expandedTab
             .compactMap { $0 }
-            .sink { [weak self] tab in MainActor.assumeIsolated { self?.env.activities.acknowledgeAttention(moduleId: tab) } }
+            .sink { [weak self] tab in
+                MainActor.assumeIsolated {
+                    guard let self, !self.islandHiddenSomewhere else { return }
+                    self.env.activities.acknowledgeAttention(moduleId: tab)
+                }
+            }
             .store(in: &bag)
         env.island.$presentation
             .sink { [weak self] p in
@@ -543,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Остров хоть одного экрана спрятан правилом (полноэкранный) — карточку там не видно.
     private var islandHiddenSomewhere: Bool {
         guard env.settings.data.hideInFullscreen, !fullscreenWindows.isEmpty else { return false }
-        let showCritical = criticalShown && env.settings.data.showCriticalInFullscreen
+        let showCritical = showOverFullscreen
         return !showCritical && controllers.contains { fullscreenWindows[$0.descriptor.displayID] != nil && peekDisplay != $0.descriptor.displayID }
     }
 

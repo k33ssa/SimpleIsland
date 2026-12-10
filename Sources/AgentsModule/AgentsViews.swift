@@ -521,6 +521,13 @@ struct AgentButton: View {
 // MARK: - Подвал: сводка, подключение, звук
 
 struct AgentsFooter: View {
+    static func footerItems(_ i: IntegrationState) -> [(String, Installer.Status)] {
+        let all: [(String, Installer.Status)] = [("Claude", i.claude), ("Codex", i.codex), ("Cursor", i.cursor),
+                                                 ("Antigravity", i.antigravity)]
+        let on = all.filter { $0.1.isInstalled }
+        return on.isEmpty ? [("Claude Code", i.claude)] : on
+    }
+
     @ObservedObject var controller: AgentsController
     @ObservedObject var store: AgentsStore
     @Environment(\.islandTheme) private var theme
@@ -541,17 +548,12 @@ struct AgentsFooter: View {
             } else {
                 tile {
                     HStack(spacing: 4) {
-                        connection("Claude Code", store.integration.claude)
-                        Text("·").foregroundStyle(theme.tertiary)
-                        connection("Codex", store.integration.codex)
-                        // Cursor и Antigravity — только подключённые: место в подвале узкое.
-                        if store.integration.cursor.isInstalled {
-                            Text("·").foregroundStyle(theme.tertiary)
-                            connection("Cursor", store.integration.cursor)
-                        }
-                        if store.integration.antigravity.isInstalled {
-                            Text("·").foregroundStyle(theme.tertiary)
-                            connection("Antigravity", store.integration.antigravity)
+                        // Только подключённые и короткие имена: в узкой плитке четыре полных названия + время не
+                        // влезали (фидбэк 10.12). Ничего не подключено — Claude Code (подсказка, что подключать).
+                        let items = Self.footerItems(store.integration)
+                        ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                            if i > 0 { Text("·").foregroundStyle(theme.tertiary) }
+                            connection(item.0, item.1)
                         }
                         if let last = store.lastHookEventAt.values.max() {
                             Text("·").foregroundStyle(theme.tertiary)
@@ -620,10 +622,10 @@ struct AgentsEmptyView: View {
             .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Агентов пока нет").font(theme.font(19, .bold)).foregroundStyle(theme.primary)
-                Text(note(claude)).font(theme.font(12.5, .medium)).foregroundStyle(theme.secondary)
+                Text(otherInstalled && !claude.isInstalled ? otherNote : note(claude)).font(theme.font(12.5, .medium)).foregroundStyle(theme.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    if !claude.isInstalled {
+                    if !claude.isInstalled && !otherInstalled {
                         AgentButton("Подключить Claude Code", systemImage: "link", style: .ok) { controller.installClaude() }
                     } else if claude.needsReinstall {
                         AgentButton("Переподключить Claude Code", systemImage: "arrow.triangle.2.circlepath", style: .ok) {
@@ -648,11 +650,24 @@ struct AgentsEmptyView: View {
                 if let m = controller.installMessage {
                     Text(m).font(theme.font(11, .medium)).foregroundStyle(theme.tertiary).lineLimit(1)
                 }
-                HookCheckLine(controller: controller, store: store)
+                if claude.isInstalled || !otherInstalled { HookCheckLine(controller: controller, store: store) }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, minHeight: AgentsLayout.emptyHeight - 10, alignment: .leading)
+    }
+
+    /// Подключён кто-то кроме Claude Code (Codex, Cursor, Antigravity) — не звать подключать Claude, будто нет ничего.
+    private var otherInstalled: Bool {
+        let i = store.integration
+        return i.codex.isInstalled || i.cursor.isInstalled || i.antigravity.isInstalled
+    }
+
+    private var otherNote: String {
+        let i = store.integration
+        let names = [("Codex", i.codex), ("Cursor", i.cursor), ("Antigravity", i.antigravity)]
+            .filter { $0.1.isInstalled }.map(\.0)
+        return "Подключено: " + names.joined(separator: ", ") + ". Запусти агента — сессии и запросы появятся здесь."
     }
 
     private func note(_ s: Installer.Status) -> String {
