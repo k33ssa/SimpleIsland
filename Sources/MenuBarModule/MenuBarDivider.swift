@@ -22,7 +22,7 @@ final class MenuBarDivider {
     init(name: String = MenuBarDivider.autosaveName) { self.name = name }
 
     private(set) var item: NSStatusItem?
-    private(set) var isExpanded = false
+    private(set) var isExpanded = false { didSet { applyClickable() } }
     /// macOS 27: правый край разделителя до разворота (значки справа не двигаются — край тот же).
     private var lastRightEdge: CGFloat?
     /// Самотест: настоящий NSStatusItem не создаётся (в строке меню ничего не появляется), состояние — как у живого.
@@ -136,7 +136,19 @@ final class MenuBarDivider {
         }
     }
 
-    @objc private func clicked() { onClick?() }
+    /// Развёрнутый разделитель — невидимое пустое место почти в полстроки меню: клик по нему — клик «мимо», остров
+    /// открывать нельзя (29.12: «кликается не по островку»). Нажимается только видимая черта.
+    @objc func clicked() {
+        guard !isExpanded else { return }
+        onClick?()
+    }
+
+    /// Развёрнутый — ещё и не подсвечивается при нажатии (была серая плашка во всю длину).
+    private func applyClickable() {
+        guard let b = item?.button else { return }
+        b.isEnabled = !isExpanded
+        (b.cell as? NSButtonCell)?.highlightsBy = isExpanded ? [] : .changeBackgroundCellMask
+    }
 
     /// Тонкая вертикальная черта 2×14 pt.
     private static func lineImage() -> NSImage {

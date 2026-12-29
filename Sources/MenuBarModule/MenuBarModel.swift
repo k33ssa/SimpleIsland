@@ -36,6 +36,14 @@ public final class MenuBarModel: ObservableObject {
     /// Распорку уже пробовали ставить в этом запуске (не дёргать курсор раз за разом).
     var spacerTried = false
     let mover = MenuBarMover()
+    /// Сколько раз подряд значки приложения прятали обратно сами (ключ — bundle id: ключи значков при переносе меняются).
+    /// macOS 27 на широких экранах без выреза возвращает значок в строку сразу; без предела остров возил его каждые
+    /// 10–40 с бесконечно — строка «листалась», курсор дёргался (28.12).
+    private(set) var autoHides: [String: (count: Int, last: Date)] = [:]
+    static let autoHideLimit = 2
+    /// Продержался спрятанным столько — прошлые попытки забыть.
+    static let autoHideForget: TimeInterval = 600
+    private var screensSignature = ""
     private var overlay: CleanupOverlayController?
     private(set) var tick: AnyCancellable?
     private var observers: [NSObjectProtocol] = []
@@ -83,6 +91,8 @@ public final class MenuBarModel: ObservableObject {
         running = true
         epoch += 1
         prevSections = nil
+        autoHides = [:]
+        screensSignature = NSScreen.screens.map { "\($0.frame)" }.joined()
         loadingPrefs = true
         prefs = context.loadSettings(MenuBarPrefs.self) ?? MenuBarPrefs()
         loadingPrefs = false
@@ -169,6 +179,9 @@ public final class MenuBarModel: ObservableObject {
             exitCleanup()
         case .screensChanged:
             divider.screensChanged()
+            // Перестройка строки тоже шлёт это событие — счёт попыток сбрасываем, только если экраны правда другие.
+            let sig = NSScreen.screens.map { "\($0.frame)" }.joined()
+            if sig != screensSignature { screensSignature = sig; autoHides = [:] }
             scheduleScan(after: 1)
         case .didWake, .screensDidWake, .screenUnlocked, .sessionDidBecomeActive:
             refreshPermissions()
@@ -183,6 +196,7 @@ public final class MenuBarModel: ObservableObject {
         scheduleScan(after: 1.5)
         // Приложение запустилось — его значок мог встать на старое место в строке: предложить вернуть в остров.
         if launched {
+            if let b = bundleId { autoHides[b] = nil }
             let g = epoch
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated { if self?.live(g) == true { self?.restore(reason: "запуск приложения") } }
@@ -289,7 +303,11 @@ public final class MenuBarModel: ObservableObject {
         // строка перестраивается сама: перезапуск приложения, освободилось место) — вернуть молча, после паузы.
         // Только если реально есть что переносить (27.11: проверка по «видно» без учёта неустойчивых ключей гоняла
         // возврат каждые 4 с впустую — «к переносу 0»).
-        let escaped = MenuBarPlanner.reconcile(inv, p).moves.contains { $0.direction == .intoHidden }
+        for it in inv.inIslandSection {
+            let o = Self.owner(it.key)
+            if let t = autoHides[o], Date().timeIntervalSince(t.last) > Self.autoHideForget { autoHides[o] = nil }
+        }
+        let escaped = MenuBarPlanner.reconcile(inv, p).moves.contains { $0.direction == .intoHidden && mayAutoHide($0.key) }
         if escaped { scheduleRestore() }
         // Пока что-то назначено — изредка смотреть строку: macOS 27 выпускает значки без событий, которые мы слышим.
         if p.needsDivider { scheduleScan(after: 20) }
@@ -303,6 +321,9 @@ public final class MenuBarModel: ObservableObject {
     }
 
     private var restoreWork: DispatchWorkItem?
+    static func owner(_ key: String) -> String { String(key.prefix { $0 != "|" }) }
+    func mayAutoHide(_ key: String) -> Bool { (autoHides[Self.owner(key)]?.count ?? 0) < Self.autoHideLimit }
+
     private func scheduleRestore() {
         guard restoreWork == nil else { return }
         let w = DispatchWorkItem { [weak self] in
@@ -722,6 +743,9 @@ public final class MenuBarModel: ObservableObject {
                   tempShown != nil, manualUntil != nil)
             return
         }
+        // Пользователь печатает или держит кнопку — строку не трогаем вовсе (раньше разделитель успевал свернуться и
+        // развернуться зря), проверим позже.
+        guard MenuBarMover.inputIsIdle(typingPause: 2) else { scheduleRestore(); return }
         scanNow { [weak self] inv in
             guard let self else { return }
             let n = MenuBarPlanner.reconcile(inv, self.prefs).moves.filter { $0.direction == .intoHidden }.count
@@ -744,12 +768,18 @@ public final class MenuBarModel: ObservableObject {
         // Уже раз подтверждённые — молча, без уведомления (перенос всё равно ждёт паузы в наборе текста).
         // Всё назначенное «в остров» возвращается молча (25.11): спрашивать при каждом выскакивании — шум; не трогаем
         // только то, где снята галочка «Помнить место» (`noRestore`).
-        let auto = all.filter { !prefs.noRestore.contains($0) }
+        // И не больше `autoHideLimit` раз подряд: система вернула значок и после этого — больше не возим.
+        let auto = all.filter { !prefs.noRestore.contains($0) && mayAutoHide($0) }
         if !auto.isEmpty {
+            for o in Set(auto.prefix(6).map(Self.owner)) {
+                let n = (autoHides[o]?.count ?? 0) + 1
+                autoHides[o] = (n, Date())
+                if n == Self.autoHideLimit { NSLog("SimpleIsland: строка меню — %@: последняя попытка спрятать самим", o) }
+            }
             NSLog("SimpleIsland: строка меню — молча возвращаю в остров %d (%@)", auto.count, reason)
             runMoves(Array(auto.prefix(6)))
         }
-        let keys = all.filter { !auto.contains($0) && !prefs.noRestore.contains($0) }
+        let keys = all.filter { !auto.contains($0) && !prefs.noRestore.contains($0) && mayAutoHide($0) }
         let sig = keys.sorted().joined(separator: ",")
         guard !keys.isEmpty, sig != offeredRestore else { return !auto.isEmpty }
         offeredRestore = sig

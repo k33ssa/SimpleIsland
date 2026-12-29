@@ -36,6 +36,16 @@ final class NotchPanel: NSPanel {
     /// Ключевой панель становится, только пока модуль попросил клавиатуру (`ModuleContext.requestKeyboard`):
     /// иначе клик по острову забирал бы ввод у приложения, с которым работает пользователь.
     var allowsKey = false
+    /// Точка (в координатах экрана) на самом острове? Нажатие мимо контура внутрь не пускаем: окно много больше острова.
+    var accepts: ((NSPoint) -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            if let accepts, !accepts(convertPoint(toScreen: event.locationInWindow)) { ignoresMouseEvents = true; return }
+        default: break
+        }
+        super.sendEvent(event)
+    }
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
     /// Не даём системе сдвинуть окно под строку меню.
@@ -53,6 +63,34 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
     required init?(coder: NSCoder) { fatalError("не используется") }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Движение мыши над самой панелью, пока она принимает клики: глобальный монитор своих окон не видит, а панель
+    /// не ключевая и приложение не активно — без своей области слежения уход курсора с острова можно пропустить.
+    var onMouseMoved: (() -> Void)?
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let relay = MouseRelay { [weak self] in self?.onMouseMoved?() }
+        self.relay = relay
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                               owner: relay, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+    private var relay: MouseRelay?
+}
+
+/// Приёмник области слежения панели (владелец области её не держит — держит вьюха).
+@MainActor
+final class MouseRelay: NSResponder {
+    private let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action; super.init() }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("не используется") }
+    override func mouseMoved(with event: NSEvent) { action() }
+    override func mouseEntered(with event: NSEvent) { action() }
+    override func mouseExited(with event: NSEvent) { action() }
 }
 
 /// Слабый реестр живых окон/хостов/моделей: самотест `--selftest-core rebuild` проверяет, что после пересборок
@@ -112,14 +150,16 @@ final class IslandController {
         var metrics: IslandMetrics
     }
     /// Зона острова, посчитанная при последнем изменении состояния (мышь двигается чаще, чем меняется остров).
-    private var cachedRect: NSRect?
+    private var cachedRect: NSRect? { didSet { if cachedRect == nil { cachedPath = nil } } }
+    /// Контур острова в координатах `cachedRect` (y вниз); живёт, пока жив прямоугольник.
+    private var cachedPath: Path?
     private var reportScheduled = false
+    /// Где курсор сейчас (самотест подменяет).
+    var mouseLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
     /// Поля вокруг острова внутри панели: место под свечение.
     private static let sidePad: CGFloat = 150
     private static let bottomPad: CGFloat = 150
-    /// При перетаскивании файлов зона острова шире — чтобы «поймать» подлёт.
-    private static let dragSlop: CGFloat = 40
 
     convenience init(screen: NSScreen, geometry: IslandGeometry, env: AppEnvironment) {
         self.init(descriptor: ScreenDescriptor(screen, isMenuBarScreen: screen == NSScreen.screens.first),
@@ -135,6 +175,8 @@ final class IslandController {
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         panel.contentView = host
+        host.onMouseMoved = { [weak self] in guard let self else { return }; self.mouseMoved(to: self.mouseLocation()) }
+        panel.accepts = { [weak self] in self?.islandContains($0) ?? false }
         layoutPanel()
         applySharing()
 
@@ -201,6 +243,7 @@ final class IslandController {
                 guard let self else { return }
                 self.reportScheduled = false
                 self.cachedRect = nil
+                self.releaseMouseIfOutside()
                 self.stats.reports += 1
                 let p = self.model.presentation
                 self.model.env.island.report(self.model, presentation: p, tab: self.model.currentTab?.id)
@@ -208,6 +251,13 @@ final class IslandController {
                 if p != .expanded && p != .notification { self.model.env.island.releaseAllKeyboard() }
             }
         }
+    }
+
+    /// Остров сжался под неподвижным курсором (свернулся, погасло уведомление): движения мыши нет, но окно обязано сразу
+    /// снова пропускать клики — иначе они пропадают вокруг острова (29.12). С зажатой кнопкой жест не рвём: решит отпускание.
+    private func releaseMouseIfOutside() {
+        guard !panel.ignoresMouseEvents, NSEvent.pressedMouseButtons == 0, !islandContains(mouseLocation()) else { return }
+        panel.ignoresMouseEvents = true
     }
 
     private func setKeyboard(_ wants: Bool) {
@@ -352,9 +402,22 @@ final class IslandController {
         let m = model.hitMetrics
         let w = max(m.outerWidth, g.hasNotch ? g.notchWidth : 0)
         // Вторая активность — значком внутри уха: зона кликов = форма острова, снаружи ничего.
-        var rect = NSRect(x: g.centerX - w / 2, y: g.screenTop - g.topOffset - m.height, width: w, height: m.height + g.topOffset)
-        if model.env.island.isFileDragActive { rect = rect.insetBy(dx: -Self.dragSlop, dy: -Self.dragSlop) }
-        return rect.insetBy(dx: -2, dy: -2)
+        // Запаса вокруг нет, в том числе когда тащат файл (28.12, пользователь: «только когда навожу на сам островок,
+        // а не рядом»; раньше было +40 pt при перетаскивании и +2 pt всегда).
+        return NSRect(x: g.centerX - w / 2, y: g.screenTop - g.topOffset - m.height, width: w, height: m.height)
+    }
+
+    /// Точка на самом острове: внутри нарисованного контура (скругления и вогнутые «уши» — не прямоугольник).
+    /// Курсор, упёртый в верхний край экрана, имеет y = верх экрана — `NSRect.contains` его не считает, поэтому прижимаем.
+    func islandContains(_ point: NSPoint) -> Bool {
+        let rect = cachedRect ?? islandRect()
+        cachedRect = rect
+        var p = point
+        if model.geometry.topOffset == 0, p.y >= rect.maxY, p.y <= rect.maxY + 1 { p.y = rect.maxY - 0.5 }
+        guard rect.contains(p) else { return false }
+        let path = cachedPath ?? IslandShape(model.hitMetrics).path(in: CGRect(origin: .zero, size: rect.size))
+        cachedPath = path
+        return path.contains(CGPoint(x: p.x - rect.minX, y: rect.maxY - p.y))
     }
 
     /// Вызывается на каждое движение мыши (глобальный + локальный монитор). Зона кэшируется до следующего
@@ -362,9 +425,7 @@ final class IslandController {
     func mouseMoved(to point: NSPoint) {
         // Модуль шлёт синтетические события (перенос значка строки меню): панель пропускает мышь до конца.
         guard panel.isVisible, !SyntheticMouse.isActive else { return }
-        let rect = cachedRect ?? islandRect()
-        cachedRect = rect
-        let inside = rect.contains(point)
+        let inside = islandContains(point)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         model.pointer(inside: inside)
     }

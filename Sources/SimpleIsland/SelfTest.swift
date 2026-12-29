@@ -39,6 +39,7 @@ enum CoreSelfTest {
         run("a11y") { a11y() }
         run("hold") { hold() }   // --- misc2 ---
         run("calm") { calm() }   // --- shelfbar --- остров «в покое» (уборка строки меню): ровно вырез
+        run("zone") { zone() }   // клик и файл — только по контуру острова
         run("drag") { dragPasteboard() }   // --- shelfbar --- что тащат: файл, обещание, картинка, ссылка
         run("run") { oneShotRuns() }   // --- misc2 ---
         run("guide") { permissionGuide() }   // кнопки прав не молчат: окно / настройки + карточка / перезапуск
@@ -1359,6 +1360,86 @@ enum CoreSelfTest {
             check(pump(until: { !m.expanded }, timeout: 2), "отпустили — свернулся и он")
             c2.close()
         } else { check(false, "нет второй вкладки для проверки двух островов") }
+        c.close()
+    }
+
+    /// Зона острова = его контур (28.12: «только по клику на островок», «файл — только когда навожу на сам островок»).
+    static func zone() {
+        print("\n== zone: клик и файл — только на самом острове")
+        zone(on: builtin(), "вырез")
+        zone(on: external(), "внешний")
+    }
+
+    private static func zone(on d: ScreenDescriptor, _ screen: String) {
+        var data = SettingsData()
+        data.collapseDelay = 0.05
+        data.hoverDelay = 0.01
+        let env = makeEnv(data)
+        let c = IslandController(descriptor: d, geometry: IslandGeometry.detect(d, floatingAllowed: true)!, env: env)
+        let m = c.model
+        c.show()
+        /// Точки в `d` pt от краёв: слева, справа, снизу.
+        func around(_ d: CGFloat) -> [NSPoint] {
+            let r = c.islandRect()
+            return [NSPoint(x: r.minX - d, y: r.midY), NSPoint(x: r.maxX + d, y: r.midY), NSPoint(x: r.midX, y: r.minY - d)]
+        }
+        func center() -> NSPoint { let r = c.islandRect(); return NSPoint(x: r.midX, y: r.midY) }
+        func click(_ p: NSPoint) {
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let l = c.panel.convertPoint(fromScreen: p)
+                if let e = NSEvent.mouseEvent(with: t, location: l, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: c.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    autoreleasepool { c.panel.sendEvent(e) }
+                }
+                pump(0.05)
+            }
+            pump(0.1)
+        }
+        for name in ["покой", "компакт"] {
+            if name == "компакт" {
+                env.activities.post(IslandActivity(id: "m", moduleId: "media") { EmptyView() } trailing: { EmptyView() })
+                check(m.presentation == .compact, "компакт")
+            }
+            pump(0.1)
+            let r = c.islandRect()
+            check(c.islandContains(center()), "\(screen), \(name): центр — на острове")
+            check(c.islandContains(NSPoint(x: r.midX, y: r.maxY)), "\(screen), \(name): курсор упёрт в верх экрана — на острове")
+            check(around(1).allSatisfy { !c.islandContains($0) }, "\(screen), \(name): 1 pt мимо — не остров")
+            check(!c.islandContains(NSPoint(x: r.minX + 0.5, y: r.minY + 0.5)), "\(screen), \(name): за скруглением угла — не остров")
+            env.island.setFileDrag(active: true); pump(0.05)
+            check(c.islandRect() == r, "\(screen), \(name): тащат файл — зона та же")
+            for p in around(5) + around(30) { c.mouseMoved(to: p); pump(0.05) }
+            check(!m.expanded && !m.hovering && c.panel.ignoresMouseEvents, "\(screen), \(name): файл рядом (5 и 30 pt) — не раскрывается")
+            c.mouseMoved(to: center())
+            check(pump(until: { m.expanded }, timeout: 1), "\(screen), \(name): файл над самим островом — раскрылся")
+            env.island.setFileDrag(active: false)
+            m.collapse(); m.cancelPendingWork(); pump(0.2)
+            c.mouseMoved(to: center()); pump(0.2)
+            check(m.hovering && !m.expanded, "\(screen), \(name): просто наведение — не раскрывает")
+            m.collapse(); m.cancelPendingWork(); pump(0.6)
+            for p in around(5) + around(30) { click(p) }
+            check(!m.expanded, "\(screen), \(name): клик рядом — не раскрывает")
+            click(center())
+            check(m.expanded, "\(screen), \(name): клик по острову — раскрывает")
+            m.collapse(); m.cancelPendingWork(); pump(0.6)
+            // Остров сжался под неподвижным курсором: движения мыши нет, а окно обязано снова пропускать клики.
+            c.mouseMoved(to: center()); m.expand(); pump(0.6)
+            let r2 = c.islandRect(), body = NSPoint(x: r2.midX - 200, y: r2.minY + 40)
+            c.mouseMoved(to: body); c.mouseLocation = { body }
+            check(!c.panel.ignoresMouseEvents, "\(screen), \(name): раскрыт — окно принимает клики")
+            m.collapse(); pump(0.6)
+            check(c.panel.ignoresMouseEvents, "\(screen), \(name): свернулся под неподвижным курсором — клики снова насквозь")
+            c.mouseLocation = { NSEvent.mouseLocation }
+            m.collapse(); m.cancelPendingWork(); pump(0.2)
+            // Содержимое шире/выше острова (длинный текст, уши): за контуром его тоже не нажать.
+            if name == "компакт" {
+                func big() -> some View { Color.white.frame(width: 700, height: 200).contentShape(Rectangle()) }
+                env.activities.post(IslandActivity(id: "m", moduleId: "media") { big() } trailing: { big() }); pump(0.3)
+                for p in around(5) + around(30) + around(60) { click(p) }
+                check(!m.expanded, "\(screen): содержимое вылезло за остров — клик по нему мимо острова не раскрывает")
+                m.collapse(); m.cancelPendingWork(); pump(0.6)
+            }
+        }
         c.close()
     }
 

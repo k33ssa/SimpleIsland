@@ -268,11 +268,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         removeMouseMonitors()
         let handler: (NSEvent) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.dropStaleFileDrag()
                 let p = NSEvent.mouseLocation
                 self?.controllers.forEach { $0.mouseMoved(to: p) }
             }
         }
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handler) { mouseMonitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { handler($0); return $0 }) {
             mouseMonitors.append(l)
@@ -297,6 +298,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return e
         }) { mouseMonitors.append(s) }
+    }
+
+    /// Отпускание мыши после броска или отмены (Esc) доходит до монитора не всегда — флаг «тащат файл» зависал, и
+    /// остров раскрывался от простого наведения. Кнопка не нажата — значит, ничего не тащат.
+    private func dropStaleFileDrag() {
+        guard env.island.isFileDragActive, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated {   // после возможного броска в панель
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            self?.env.island.setFileDrag(active: false)
+        } }
     }
 
     private func trackFileDrag(_ e: NSEvent) {

@@ -283,7 +283,7 @@ final class ClickAwayTrap {
     /// Нажатие на ловушку: мимо острова — свернуть раскрытые острова (клик поглощён). Попали в зону острова
     /// (панель не успела включить приём по движению мыши) — не сворачивать, включить приём: следующий клик дойдёт.
     func handleClick(at p: NSPoint) {
-        for c in controllers() where c.islandRect().contains(p) {
+        for c in controllers() where c.islandContains(p) {
             stats.ignoredInside += 1
             c.mouseMoved(to: p)
             return

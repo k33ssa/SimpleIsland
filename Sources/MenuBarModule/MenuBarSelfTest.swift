@@ -644,6 +644,14 @@ public enum MenuBarSelfTest {
         m.prefs.noRestore = []
         check(m.offerRestore(sectionInv, reason: "самотест") && (m.testNotifications ?? []).isEmpty,
               "назначен «в остров» и выскочил — возвращается молча, без уведомления")
+        // 28.12: система упорно возвращает значок в строку — после двух попыток не возим (строка «листалась» без конца).
+        let keep = m.prefs.placements
+        m.prefs.placements = ["ru.keepcoder.Telegram|Item-0": .island]
+        let tries = (0..<20).filter { _ in m.offerRestore(before, reason: "самотест") }.count
+        check(tries == 2 && !m.mayAutoHide("ru.keepcoder.Telegram|#0"), "упрямый значок: всего 2 попытки, не бесконечно", "\(tries)")
+        m.appsChanged(launched: true, bundleId: "ru.keepcoder.Telegram")
+        check(m.mayAutoHide("ru.keepcoder.Telegram|Item-0"), "приложение перезапустили — снова можно спрятать")
+        m.prefs.placements = keep
         // «Помнить после перезапуска» снята (п. 12): после выхода приложения назначение забывается.
         m.prefs.set("ru.keepcoder.Telegram|Item-0", .island, name: "Telegram", remember: false)
         m.appsChanged(launched: false, bundleId: "ru.keepcoder.Telegram")
@@ -956,6 +964,16 @@ public enum MenuBarSelfTest {
 
     static func agentDivider() {
         print("— macOS 27: разделитель в строке и в overflow, длина")
+        // 29.12: клик по пустому месту строки (там развёрнутый невидимый разделитель) остров не открывает.
+        let clickable = MenuBarDivider()
+        var opened = 0
+        clickable.onClick = { opened += 1 }
+        clickable.ensure(preferredPosition: nil)
+        clickable.expand(); clickable.clicked()
+        check(opened == 0, "клик по развёрнутому (невидимому) разделителю остров не открывает")
+        clickable.collapse(); clickable.clicked()
+        check(opened == 1, "клик по видимой черте — открывает вкладку")
+        clickable.remove(forgetPosition: false)
         // Разделитель перенесён в строку правее кнопки overflow (1033…1061) и развёрнут: всё скрытое — «в острове».
         var slots = agentSlots
         slots.append(slot(ownPID, 1033, 28, order: 30))
